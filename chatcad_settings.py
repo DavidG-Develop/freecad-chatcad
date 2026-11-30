@@ -1,5 +1,5 @@
-# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
-"""Local AI settings dialog (Ollama or an OpenAI-compatible server)."""
+# Modified 2026-11-30: system diagnostics tab; English-first translation; original project by Vittuu.
+"""Settings dialog for local AI, executable paths and system diagnostics."""
 
 try:
     from PySide import QtCore, QtGui, QtWidgets
@@ -9,6 +9,7 @@ except ImportError:                       # Tests outside FreeCAD.
 import chatcad_icons as I
 import chatcad_llm as L
 import chatcad_theme as TH
+from chatcad_diagnostics import DiagnosticsWidget
 from chatcad_local import Catalog, _base, _is_loopback
 from chatcad_theme import T, set_prop
 
@@ -76,8 +77,8 @@ class LocalSettingsDialog(QtWidgets.QDialog):
         self.setAttribute(QtCore.Qt.WA_StyledBackground)
         self.setStyleSheet(TH.load_qss())          # Child of the main window: does not inherit the dock stylesheet.
         self.setFont(TH.ui_font(13))
-        self.setWindowTitle("Chat CAD — Local AI")
-        self.setMinimumWidth(540)
+        self.setWindowTitle("Chat CAD — Settings")
+        self.setMinimumWidth(720)
         cfg = prov.settings()
 
         # Header
@@ -211,7 +212,8 @@ class LocalSettingsDialog(QtWidgets.QDialog):
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
 
-        lay = QtWidgets.QVBoxLayout(self)
+        settings_page = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(settings_page)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(10)
         lay.addLayout(head)
@@ -222,7 +224,22 @@ class LocalSettingsDialog(QtWidgets.QDialog):
             lay.addLayout(form)
         lay.addSpacing(6)
         lay.addWidget(_hair())
-        lay.addWidget(buttons)
+        tabs = QtWidgets.QTabWidget()
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setWidget(settings_page)
+        tabs.addTab(scroll, "Local AI")
+        self.diagnostics = DiagnosticsWidget(self)
+        diagnostics_scroll = QtWidgets.QScrollArea()
+        diagnostics_scroll.setWidgetResizable(True)
+        diagnostics_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        diagnostics_scroll.setWidget(self.diagnostics)
+        tabs.addTab(diagnostics_scroll, "System diagnostics")
+        root = QtWidgets.QVBoxLayout(self)
+        root.addWidget(tabs)
+        root.addWidget(buttons)
+        self.resize(840, 680)
         self._server_form, self._model_form = server, model
 
         self._catalog = None
@@ -328,6 +345,7 @@ class LocalSettingsDialog(QtWidgets.QDialog):
             self._fill_vision(dict(self._tmp.settings(), vision_model=vision), self._tmp.catalog())
 
     def _save(self):
+        self.diagnostics.save()
         values = self._values()
         if self._catalog is not None and getattr(self, "_tmp", None) is not None:
             values["catalog"] = self._tmp.settings()["catalog"]     # Reuse the tested list.

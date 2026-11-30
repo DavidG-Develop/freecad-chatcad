@@ -1,12 +1,12 @@
 # Chat CAD for FreeCAD
 
-Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+Modified 2026-11-30: English-first translation, centralized platform support and diagnostics; original project by Vittuu.
 
 An AI agent side panel for [FreeCAD](https://www.freecad.org/). Describe a part, point at a face, or scribble on the 3D view, and an agent models it for you as a **parametric** FreeCAD document you can keep tweaking by hand.
 
 Pick the agent you like: **Claude Code**, **OpenAI Codex**, **Google Antigravity**, or a **local model** through [Ollama](https://ollama.com) (or any OpenAI-compatible server such as LM Studio), on your own computer or on another PC of yours with a GPU.
 
-> **Status: alpha.** This fork targets Ubuntu 24.04 with FreeCAD 1.1.4. The interface, documentation and agent instructions are English-first. The original author tested on Windows 11 with FreeCAD 1.1.4; runtime validation of this English-first version on Ubuntu is still pending. See the [translation and verification report](docs/english-first.md).
+> **Status: alpha.** This English-first fork targets **FreeCAD 1.1.4+**, prioritizing Ubuntu 24.04 with FreeCAD Flatpak, native Linux and AppImage. Shared executable discovery, managed processes and system diagnostics are implemented. **92 automated tests pass on Linux; no FreeCAD/distribution runtime was available for this revision.** Windows and macOS require runtime verification; strict Snap cannot launch host CLIs. See the [platform compatibility matrix and installation guide](docs/platform-support.md), [development/test report](docs/platform-development.md) and historical [translation report](docs/english-first.md). Original Windows 11 results below predate these changes.
 
 > [!WARNING]
 > **Local AI is not there yet.** The local provider works and is fully integrated, but in our tests local models (qwen3:8b, qwen3.5:9b, qwen3.8:27b, on a laptop CPU and on a desktop GPU) only handled simple parts; **every real multi-feature part failed**, even when asked one feature at a time. For real work, use Codex, Claude Code or Antigravity. See [Tests](#tests) for the numbers and photos.
@@ -24,6 +24,7 @@ Pick the agent you like: **Claude Code**, **OpenAI Codex**, **Google Antigravity
 - **Parametric by default:** dimensions live in a `Parametros` spreadsheet with aliases; change a number and press `Ctrl+R`.
 - **Safety nets:** a backup copy (`<name>.antes-<action>.FCStd`) before changes, each local-agent step is one undo entry (`Ctrl+Z`), failed steps are rolled back automatically, and an automatic check (valid single solid, no broken objects) runs before the agent may say "done".
 - **Agent / Plan modes:** *Agent* edits the model; *Plan* only discusses and proposes.
+- **System diagnostics:** test executable paths/versions and MCP connectivity, set path overrides and execution scopes, refresh information and copy a redacted report. Flatpak host execution requires explicit consent and OS permission.
 
 <p align="center">
   <img src="docs/panel-start.png" width="31%" alt="Start screen">
@@ -46,18 +47,26 @@ FreeCAD ── Chat CAD ───┤                                            
 
 ## Requirements
 
-1. **FreeCAD 1.0+** (tested with 1.1.4).
+1. **FreeCAD 1.1.4 or a newer compatible release.** See the [platform matrix](docs/platform-support.md#compatibility-matrix) for actual verification status.
 2. **For the CLI providers:** [uv](https://docs.astral.sh/uv/) (to run `freecad-mcp` with `uvx`) and **the freecad-mcp FreeCAD addon**: copy `addon/FreeCADMCP` from [neka-nat/freecad-mcp](https://github.com/neka-nat/freecad-mcp) into your FreeCAD `Mod` folder, restart FreeCAD, switch to the **MCP Addon** workbench and enable **FreeCAD MCP → Auto-Start Server**. Then at least one CLI, logged in:
    - [Claude Code](https://docs.claude.com/en/docs/claude-code): run `claude` once and `/login`.
    - [Codex CLI](https://github.com/openai/codex): `codex login`. The panel passes its MCP config on the command line.
    - [Antigravity CLI](https://antigravity.google/docs/cli) (`agy`): log in once, then register the server and allow its tools (headless mode can't ask):
      ```bash
-     agy mcp add freecad -- uvx --python ">=3.12" freecad-mcp
+     agy mcp add freecad -- uvx --offline --python ">=3.12" freecad-mcp --host 127.0.0.1
      ```
-     and in `~/.gemini/antigravity-cli/settings.json`: `{ "permissions": { "allow": ["mcp(freecad/*)"] } }`
+     and merge `mcp(freecad/*)` into `permissions.allow` in the provider's existing `~/.gemini/antigravity-cli/settings.json`. Preserve other permissions, servers and credentials; inspect any existing `freecad` registration first.
 3. **For the local provider:** [Ollama](https://ollama.com) with at least one model that supports tools, e.g. `ollama pull qwen3.5:9b` (tools + vision). No MCP addon or uv needed. See [Local models](#local-models).
 
 The panel shows a banner when the selected provider is missing, logged out or unreachable (with a **Start Ollama** button for the local one).
+
+Prepare MCP dependencies **manually in the provider's execution environment** before using a CLI provider:
+
+```bash
+uvx --python ">=3.12" freecad-mcp --help
+```
+
+This manual step may download packages and a compatible Python. Chat CAD's generated MCP commands use **`--offline`** and never install missing software automatically. Host providers need a host uvx cache; sandbox providers need a sandbox cache. See [dependency setup](docs/platform-support.md#external-dependencies).
 
 ## Installation
 
@@ -67,11 +76,13 @@ The panel shows a banner when the selected provider is missing, logged out or un
 git clone https://github.com/Vittuu/freecad-chatcad.git
 ```
 
-Clone it into your FreeCAD user `Mod` folder, for example `%APPDATA%\FreeCAD\v1-1\Mod\` on Windows or `~/.local/share/FreeCAD/v1-1/Mod/` on Linux, then restart FreeCAD. The panel opens on the left.
+The URL above is the original upstream repository; use your English-first fork's URL to install these changes. Clone into `Mod` beneath the directory reported by `FreeCAD.getUserAppDataDir()` in FreeCAD's Python console, then restart FreeCAD. The panel opens on the left. This avoids guessing versioned, portable, Flatpak or Snap profile paths.
 
 **Option B: Addon Manager custom repository**
 
-*Edit → Preferences → Addon Manager → Custom repositories*: add `https://github.com/Vittuu/freecad-chatcad` with branch `main`, then install **Chat CAD**.
+*Edit → Preferences → Addon Manager → Custom repositories*: add your fork's URL and branch, then install **Chat CAD**. The upstream source is `https://github.com/Vittuu/freecad-chatcad` (branch `main`).
+
+Follow the [platform installation guide](docs/platform-support.md) for native Linux, AppImage, Flatpak, Snap, Windows installer/portable and macOS bundles. For Flatpak, host execution is optional, requires a security review and explicit consent, and never grants permissions automatically. Strict Snap has documented limitations. Open **Settings → System diagnostics** to select local/host scope, override executable paths or test dependencies.
 
 ## Local models
 
@@ -144,7 +155,7 @@ Same part, split into 8 short messages in one conversation (basket, back plate, 
 
 ### Automated test suites
 
-The result counts in this table are the original author's results. Current translation checks: **33 pure-Python tests pass**; Qt, FreeCAD and live-provider suites could not run because their runtimes are unavailable. See the [verification report](docs/english-first.md) for the exact scope and remaining checks.
+The result counts in this table are the original author's historical results. The current stdlib suite passes **92 tests**, including the existing 33 language/parser tests, mocked platforms/provider contracts, a mocked Qt adapter, and real disposable Linux processes. Real Qt, FreeCAD and live-provider suites cannot run here because their runtimes are unavailable. The [current verification report](docs/platform-development.md#verification-evidence) separates mocked tests, actual process tests and unverified application behavior.
 
 | Suite | What it covers | Result |
 |---|---|---|
@@ -154,7 +165,7 @@ The result counts in this table are the original author's results. Current trans
 | `tests/qt_test_ui.py` | the panel offscreen, dark and light themes: every provider, conversation rendering, attachments, stop/queue, menus | 143 / 143 |
 | `tests/fc_test_tools.py` | FreeCAD tools in `freecadcmd`: run/rollback/undo, timeouts, parameters, backups, verification, helpers | 78 / 78 |
 
-Run them with FreeCAD's Python (`QT_QPA_PLATFORM=offscreen`, and a temporary `FREECAD_USER_HOME`); see each file's header. The pure tests also run with any Python: `python -m unittest tests.test_llm`.
+Run the Qt/FreeCAD suites with FreeCAD's Python (`QT_QPA_PLATFORM=offscreen`, and a temporary `FREECAD_USER_HOME`); see each file's header. Run the stdlib suite with `python -m unittest discover -s tests -p 'test_*.py' -v`. GitHub Actions is configured for Linux, Windows, Intel macOS and Apple Silicon macOS with Python 3.11–3.13; it does not launch FreeCAD or verify sandbox installations.
 
 ## Security
 
@@ -167,14 +178,17 @@ The agents run **Python code inside your FreeCAD session** with your user's perm
 
 Keep backups of important files; the addon makes one before every change.
 
+Optional **Flatpak host execution runs commands with your host account's permissions**, including access to host files, network and provider credentials. It requires explicit addon consent plus OS permission; no sandbox restrictions are bypassed silently. Read [Flatpak setup and security](docs/platform-support.md#flatpak-choose-the-execution-environment-explicitly) before changing any permissions. MCP stays on loopback by default. Diagnostic reports redact secrets and exclude credential files and full environments.
+
 ## Troubleshooting
 
 - **The panel doesn't appear at startup.** Check `<FreeCAD user data>/chatcad_startup.log`. Note that with a `package.xml`, FreeCAD 1.x only runs `InitGui.py` for content declared as `<workbench>` (this addon does that, without creating a workbench).
-- **A CLI agent "writes" tool calls as text, or says the FreeCAD tools are unavailable.** The MCP server didn't start. FreeCAD puts its own Python (3.11) first on `PATH`, while `freecad-mcp` needs Python ≥ 3.12; the panel strips FreeCAD from `PATH` and calls `uvx --python ">=3.12"`. Check `uvx freecad-mcp --help` in a terminal.
-- **The very first CLI request says the FreeCAD tools aren't available, the next one works.** On first use, `uvx` downloads `freecad-mcp` and a Python ≥ 3.12, which can exceed the agent's MCP start-up timeout. Run `uvx --python ">=3.12" freecad-mcp --help` once in a terminal to warm the cache.
+- **A CLI agent "writes" tool calls as text, or says the FreeCAD tools are unavailable.** Open System diagnostics, test uvx and MCP connectivity, and verify that the MCP addon runs in the current FreeCAD profile. External processes receive a sanitized child environment; FreeCAD's runtime environment stays intact. A ping alone does not test full provider/MCP communication.
+- **uvx reports missing cached packages/Python or the MCP server cannot start.** Generated commands are offline. Run `uvx --python ">=3.12" freecad-mcp --help` manually in the same environment as the provider to prepare dependencies, then try again.
+- **A tool works in a terminal but is missing in FreeCAD.** Use the executable path override and Test button in System diagnostics. Choose the correct local/Flatpak host scope. See the [platform troubleshooting guide](docs/platform-support.md#diagnostics-and-troubleshooting) for permission and library errors.
 - **Remote Ollama answers `403`.** Use the server's IP address instead of a host name (see [Local models](#local-models)).
 - **Remote Ollama times out although it's running.** Windows may have created *Block* firewall rules for `ollama.exe` (when its network prompt was dismissed). Prefer `tailscale serve` as above, which needs no firewall rule.
-- **FreeCAD started from a packaged app sees a different profile.** Processes launched from MSIX-packaged apps (for example a terminal inside some desktop apps) may get a virtualized `%APPDATA%`, so addons installed there don't show up in the FreeCAD you open from the Start menu. Install into the real `%APPDATA%\FreeCAD\v1-1\Mod`.
+- **FreeCAD started from a packaged app sees a different profile.** Use `FreeCAD.getUserAppDataDir()` in the actual FreeCAD session to find its `Mod` directory. Sandboxed, portable and versioned installations can use different directories from an ordinary terminal.
 - **Logs:** last CLI turn in `<FreeCAD user data>/chatcad_last.log`; attachments in `<FreeCAD user data>/chatcad_anexos/`.
 
 ## Credits
@@ -197,8 +211,8 @@ Original Chat CAD project by [Vittuu](https://github.com/Vittuu/freecad-chatcad)
 **Agents:** Claude Code, Codex and Antigravity (using your existing login), or **local AI** through Ollama on your computer or another computer of yours with a GPU (via Tailscale; see *Local models*).
 
 **To get started:**
-1. Install FreeCAD 1.0+ (this fork targets 1.1.4) and clone this repository into FreeCAD's `Mod` folder; restart. The panel opens on the left (`Ctrl+Shift+Space` toggles it).
-2. **Cloud AI:** install [uv](https://docs.astral.sh/uv/) and the [freecad-mcp](https://github.com/neka-nat/freecad-mcp) addon (enable *Auto-Start Server*), then log in to `claude`, `codex` or `agy` (Antigravity requires the extra steps under *Requirements*).
+1. Install FreeCAD 1.1.4+ and clone this fork into `Mod` beneath `FreeCAD.getUserAppDataDir()`; restart. The panel opens on the left (`Ctrl+Shift+Space` toggles it). Follow the [platform guide](docs/platform-support.md) for your distribution.
+2. **Cloud AI:** install [uv](https://docs.astral.sh/uv/) and the [freecad-mcp](https://github.com/neka-nat/freecad-mcp) addon (enable *Auto-Start Server*), prepare the offline MCP cache manually, then log in to `claude`, `codex` or `agy` (Antigravity requires the extra steps under *Requirements*). Test paths and MCP in System diagnostics.
 3. **Local AI:** install [Ollama](https://ollama.com) and a model with tool support (e.g. `ollama pull qwen3.5:9b`). Use the panel's gear button to choose the server, vision model, reasoning mode and whether to unload the model after each response.
 
 > **Local AI is not ready for real parts yet.** It is integrated and works, but the original tests of local models (qwen3:8b, qwen3.5:9b and qwen3.8:27b, on a laptop CPU and desktop GPU) succeeded only on simple parts. **Every real part failed**, even when requested one feature at a time. For real work, use Codex, Claude Code or Antigravity.

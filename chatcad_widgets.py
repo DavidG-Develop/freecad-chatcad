@@ -1,4 +1,4 @@
-# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: settings tooltip; English-first translation; original project by Vittuu.
 """Chat CAD UI components (title bar, banner, start screen, composer,
     tool steps, Markdown answers and thumbnails). Themes come from chatcad_theme /
     chatcad.qss; icons come from chatcad_icons."""
@@ -299,7 +299,7 @@ class DockTitleBar(QtWidgets.QFrame):
         col.addLayout(r1)
         col.addLayout(r2)
         lay.addLayout(col, 1)
-        self.gear_btn = tool_btn("ccIconBtn", "settings", "Configure local AI")
+        self.gear_btn = tool_btn("ccIconBtn", "settings", "Settings and system diagnostics")
         self.gear_btn.hide()
         self.new_btn = tool_btn("ccIconBtn", "new-chat", "New conversation")       # No Ctrl+N (FreeCAD uses it for "New").
         self.new_btn.clicked.connect(self.newChat)

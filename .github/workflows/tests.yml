@@ -1,0 +1,35 @@
+# Created 2026-11-30: platform regression matrix. Original Chat CAD by Vittuu; LGPL-2.1.
+name: Cross-platform tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stdlib:
+    name: Python ${{ matrix.python }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-15-intel, macos-15]
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compile addon and test files
+        run: python -m compileall -q .
+      - name: Pure contracts, mocked platforms and real disposable child processes
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Check patch whitespace
+        run: git diff --check
+      # No FreeCAD, Flatpak/Snap, Qt or AI provider is installed or launched by this job.
+      # Success does not establish FreeCAD distribution/runtime compatibility.

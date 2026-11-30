@@ -1,4 +1,4 @@
-# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: centralized Ollama discovery and owned startup; English-first translation and compatibility updates; original project by Vittuu.
 """"Local AI" provider: Ollama (or an OpenAI-compatible server: LM Studio, llama.cpp) running
 inside FreeCAD, without CLI or MCP. HTTP is asynchronous (QNetworkAccessManager, signals on
 the UI thread); tools run directly in FreeCAD between requests.
@@ -7,7 +7,6 @@ Emits the same signals as ClaudeRunner, so the panel needs almost no changes."""
 import base64
 import json
 import os
-import shutil
 import sys
 import time
 
@@ -15,6 +14,9 @@ try:
     from PySide import QtCore, QtGui, QtNetwork     # FreeCAD shim.
 except ImportError:                                  # Tests outside FreeCAD.
     from PySide6 import QtCore, QtGui, QtNetwork
+
+import chatcad_platform as Platform
+from chatcad_process import launch_background
 
 import chatcad_llm as L
 
@@ -213,24 +215,26 @@ class LocalProvider:
         return self.store.load()
 
     def exe(self):
-        """Only for the banner button: Ollama app (system tray) or binary."""
-        return (shutil.which("ollama")
-                or next((p for p in (os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama app.exe"),
-                                     os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe"))
-                         if os.path.exists(p)), None))
+        candidate = Platform.service().discover("ollama")
+        return candidate.path if candidate else None
+
+    def _host_discovery_pending(self):
+        svc = Platform.service()
+        return (svc.info.sandbox == "flatpak" and svc.preferences.get("allow_host")
+                and svc.preferences.get("scopes", {}).get("ollama", "auto") != "local")
 
     @property
     def connect_label(self):
-        return "Start Ollama" if self.settings()["backend"] == "ollama" and self.exe() else "Configure"
+        return "Start Ollama" if self.settings()["backend"] == "ollama" and (
+            self.exe() or self._host_discovery_pending()) else "Configure"
 
     def start_server(self):
         exe = self.exe()
-        if not exe:
+        if not exe and not self._host_discovery_pending():
             QtGui.QDesktopServices.openUrl(QtCore.QUrl("https://ollama.com/download"))
             return False
-        if exe.lower().endswith("ollama app.exe"):
-            return QtCore.QProcess.startDetached(exe, [])
-        return QtCore.QProcess.startDetached(exe, ["serve"])
+        self._server_process = launch_background("ollama", [] if exe and exe.lower().endswith("ollama app.exe") else ["serve"])
+        return True
 
     def auth_args(self):
         return None

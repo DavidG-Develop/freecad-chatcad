@@ -1,4 +1,4 @@
-# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: managed-process test isolation; English-first translation; original project by Vittuu.
 """Test chatcad_backend (AuthCheck, ClaudeRunner, CLI arguments) with fake executables
 (a Python script that prints JSON lines), without any real CLI.
 Run with FreeCAD Python (includes PySide6), without launching FreeCAD:
@@ -27,7 +27,7 @@ MISSING_EXE = os.path.join(TMP, "nao_existe", "cli_inexistente.exe")
 
 # Outside FreeCAD: do not import FreeCAD.
 B.clean_path = lambda path: path
-B.mcp_server_cmd = lambda: ("uvx", ["freecad-mcp"])
+B.mcp_server_cmd = lambda *_: ("uvx", ["freecad-mcp"])
 B.attachments_dir = lambda: os.path.join(TMP, "anexos")
 os.makedirs(os.path.join(TMP, "anexos"), exist_ok=True)
 
@@ -71,7 +71,7 @@ class FakeCli(B.Provider):
     """Fake CLI provider: the "executable" is Python running fake_cli.py."""
 
     def __init__(self, key, delay=0.0, logged=True, exe=None):
-        self.key = self.name = key
+        self.key, self.name = "fake_" + key, key  # Never resolve or launch a real installed provider.
         self.delay, self.logged = delay, logged
         self._exe = exe or sys.executable
         self.auth_calls = 0

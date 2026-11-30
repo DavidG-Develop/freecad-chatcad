@@ -1,12 +1,15 @@
-# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: centralized platform/process/MCP support; English-first translation and compatibility updates; original project by Vittuu.
 """Run CLI agents (Claude Code, Codex, Antigravity) headlessly and translate their
 events into shared Qt signals for the panel."""
 
 import base64
-import glob
 import json
 import os
 import shutil
+from pathlib import Path
+
+import chatcad_platform as Platform
+from chatcad_process import ManagedProcess
 
 try:
     from PySide import QtCore                       # FreeCAD shim
@@ -14,7 +17,6 @@ except ImportError:                                 # Offscreen tests outside Fr
     from PySide6 import QtCore
 
 ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
-WINGET = r"%LOCALAPPDATA%\Microsoft\WinGet\Packages"
 
 SYSTEM_PROMPT = """You are the modeling agent for Chat CAD, a panel inside FreeCAD.
 Always respond in English, briefly and directly: the user is new to CAD.
@@ -58,40 +60,19 @@ PLAN_NOTE = ("[Plan mode] Do not modify the part or document. Read only what you
              "explain and propose the steps; wait for the user to ask you to execute them.\n\n")
 
 
-def _which(names, patterns):
-    for name in names:
-        found = shutil.which(name)
-        if found:
-            return found
-    for pattern in patterns:
-        hits = sorted(glob.glob(os.path.expandvars(pattern)))
-        if hits:
-            return hits[-1]
-    return None
-
-
 def find_uvx():
-    return _which(["uvx"], [WINGET + r"\astral-sh.uv_*\uvx.exe"])
+    candidate = Platform.service().discover("uvx")
+    return candidate.path if candidate else None
 
 
-def mcp_server_cmd():
-    """FreeCAD MCP server command."""
-    import FreeCAD
-    # FreeCAD puts its Python 3.11 first on PATH; freecad-mcp requires >= 3.12.
-    args = ["--python", ">=3.12", "freecad-mcp"]
-    freecadcmd = os.path.normpath(os.path.join(FreeCAD.getHomePath(), "bin", "freecadcmd.exe"))
-    if os.path.exists(freecadcmd):
-        args += ["--freecadcmd", freecadcmd]
-    return find_uvx() or "uvx", args
+def mcp_server_cmd(provider_tool="claude"):
+    """Build the existing stdio MCP server command in the provider's execution namespace."""
+    return Platform.service().mcp_command(provider_tool)
 
 
 def clean_path(path):
-    """Remove FreeCAD's own folders from PATH (bundled Python 3.11, PySide...)."""
-    import FreeCAD
-    home = os.path.normcase(os.path.normpath(FreeCAD.getHomePath()))
-    keep = [p for p in path.split(os.pathsep)
-            if p and not os.path.normcase(os.path.normpath(p)).startswith(home)]
-    return os.pathsep.join(keep)
+    """Compatibility entry point; sanitize a child environment, never FreeCAD's environment."""
+    return Platform.external_environment(Platform.service().info, {"PATH": path}).get("PATH", "")
 
 
 def _mime(path):
@@ -246,9 +227,8 @@ class ClaudeProvider(Provider):
     login_hint = "In the terminal that opens, type /login and sign in with your Claude account."
 
     def exe(self):
-        return _which(["claude"], [WINGET + r"\Anthropic.ClaudeCode_*\claude.exe",
-                                   r"%USERPROFILE%\.local\bin\claude.exe",
-                                   r"%APPDATA%\npm\claude.cmd"])
+        candidate = Platform.service().discover(self.key)
+        return candidate.path if candidate else None
 
     def models(self):
         return [("Opus", "opus"), ("Sonnet", "sonnet"), ("Haiku", "haiku")]
@@ -263,12 +243,7 @@ class ClaudeProvider(Provider):
             return False
 
     def _mcp_config(self):
-        import FreeCAD
-        cmd, args = mcp_server_cmd()
-        path = os.path.join(FreeCAD.getUserAppDataDir(), "chatcad_mcp.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"mcpServers": {"freecad": {"command": cmd, "args": args}}}, f)
-        return path
+        return Platform.service().write_mcp_config(self.key)
 
     def build(self, prompt, model, plan, session, first_turn, cwd, images=()):
         args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -335,19 +310,24 @@ class CodexProvider(Provider):
     login_hint = "In the terminal that opens, sign in with your ChatGPT account."
 
     def exe(self):
-        return _which(["codex"], [WINGET + r"\OpenAI.Codex_*\codex-x86_64-pc-windows-msvc.exe",
-                                  r"%APPDATA%\npm\codex.cmd"])
+        candidate = Platform.service().discover(self.key)
+        return candidate.path if candidate else None
 
     def models(self):
         out = [("Default", "")]
         try:
-            with open(os.path.expanduser(r"~\.codex\models_cache.json"), encoding="utf-8") as f:
+            cache = Platform.service().codex_cache()
+            if cache is None:
+                Platform.service().errors["codex_models"] = "Using the account default model: host-only Codex cache is not read from the sandbox."
+                return out
+            with cache.open(encoding="utf-8") as f:
                 data = json.load(f)
             for m in data.get("models", [])[:6]:
                 if m.get("slug") and "review" not in m["slug"]:
                     out.append((m.get("display_name") or m["slug"], m["slug"]))
-        except Exception:
-            pass
+            Platform.service().errors.pop("codex_models", None)
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            Platform.service().errors["codex_models"] = "Using the account default model: could not read the Codex model cache (" + str(e) + ")."
         return out
 
     def auth_args(self):
@@ -360,7 +340,7 @@ class CodexProvider(Provider):
         return [self.exe(), "login"]
 
     def build(self, prompt, model, plan, session, first_turn, cwd, images=()):
-        cmd, mcp_args = mcp_server_cmd()
+        cmd, mcp_args = mcp_server_cmd(self.key)
         args = ["exec"]
         if session:
             args += ["resume"]
@@ -368,7 +348,11 @@ class CodexProvider(Provider):
         # Use one "-i <path>" per image; Codex also splits each value on commas
         # (value_delimiter=','), so paths containing commas are copied to paths without them.
         for path in images:
-            args += ["-i", _comma_free(path)]
+            path = _comma_free(path)
+            candidate = Platform.service().discover(self.key)
+            if candidate and candidate.scope == "host":
+                path = Platform.service().stage_for_host(path)
+            args += ["-i", path]
         args += ["--json", "--skip-git-repo-check",
                  # FreeCAD MCP: always loaded, with tools visible and approved.
                  "--disable", "tool_search_always_defer_mcp_tools",
@@ -382,7 +366,8 @@ class CodexProvider(Provider):
                  # the second turn onward would use the config (a "trusted" folder means workspace-write).
                  "-c", 'sandbox_mode="read-only"']
         if not session and cwd:
-            args += ["-C", cwd]
+            candidate = Platform.service().discover(self.key)
+            args += ["-C", Platform.service().host_path(cwd) if candidate and candidate.scope == "host" else cwd]
         if model:
             args += ["-m", model]
         if session:
@@ -432,10 +417,18 @@ class AntigravityProvider(Provider):
     _models = None
 
     def exe(self):
-        return _which(["agy"], [WINGET + r"\Google.AntigravityCLI_*\agy.exe",
-                                r"%LOCALAPPDATA%\Antigravity\agy.exe"])
+        candidate = Platform.service().discover(self.key)
+        return candidate.path if candidate else None
 
     _fetch = None                              # Running "agy models" QProcess.
+
+    @classmethod
+    def invalidate_models(cls):
+        proc, cls._fetch = cls._fetch, None
+        cls._models = None
+        if proc is not None:
+            proc.finished.connect(proc.deleteLater)
+            proc.kill()
 
     @staticmethod
     def _parse_models(out):
@@ -447,20 +440,8 @@ class AntigravityProvider(Provider):
         return models
 
     def models(self):
-        """Synchronous (up to 20 s initially): the panel uses cached_models() + fetch_models()."""
-        if AntigravityProvider._models is None:
-            AntigravityProvider._models = [("Default", "")]
-            exe = self.exe()
-            if exe:
-                import subprocess
-                try:
-                    out = subprocess.run([exe, "models"], capture_output=True, text=True,
-                                         timeout=20, encoding="utf-8",
-                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-                    AntigravityProvider._models = self._parse_models(out)
-                except Exception:
-                    pass
-        return AntigravityProvider._models
+        """Never run a synchronous catalog lookup on the GUI thread; fetch_models fills this cache."""
+        return self.cached_models()
 
     def cached_models(self):
         return AntigravityProvider._models or [("Default", "")]
@@ -474,9 +455,8 @@ class AntigravityProvider(Provider):
             return True
         exe = self.exe()
         if not exe:
-            AntigravityProvider._models = [("Default", "")]
             return False
-        proc = QtCore.QProcess(parent)
+        proc = ManagedProcess(parent, tool=self.key, timeout=20)
         AntigravityProvider._fetch = proc
 
         def finish(*_):
@@ -484,6 +464,9 @@ class AntigravityProvider(Provider):
                 return
             AntigravityProvider._fetch = None
             out = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
+            if not out.strip():
+                detail = proc.errorString() or bytes(proc.readAllStandardError()).decode("utf-8", "replace")
+                Platform.service().errors["agy_models"] = "Using the account default model: " + (detail or "agy models returned no catalog.")
             AntigravityProvider._models = self._parse_models(out)
             proc.deleteLater()
             done()
@@ -493,10 +476,14 @@ class AntigravityProvider(Provider):
         QtCore.QTimer.singleShot(20000, proc, lambda: proc.kill()
                                  if proc.state() != QtCore.QProcess.NotRunning else None)
         proc.start(exe, ["models"])
+        proc.closeWriteChannel()
         return True
 
     def build(self, prompt, model, plan, session, first_turn, cwd, images=()):
         text = (SYSTEM_PROMPT + "\n---\n\n" if first_turn else "") + (PLAN_NOTE if plan else "") + prompt
+        candidate = Platform.service().discover(self.key)
+        if images and candidate and candidate.scope == "host":
+            images = [Platform.service().stage_for_host(path) for path in images]
         if images:
             text += ("\n\nImages attached by the user (open each with view_file before acting; "
                      "colored annotations mark where changes are needed):\n"
@@ -616,17 +603,18 @@ class AuthCheck(QtCore.QObject):
             self._catalog.refresh()
             return
         exe = prov.exe()
-        if not exe:
+        if not exe and prov.key not in Platform.TOOLS:
             self.finished.emit(False, f"{prov.name} is not installed on this computer.")
             return
-        if prov.auth_args() is None:
+        if prov.auth_args() is None and prov.key not in Platform.TOOLS:
             self.finished.emit(True, "")
             return
-        proc = self.proc = QtCore.QProcess(self)
+        proc = self.proc = ManagedProcess(self, tool=prov.key, timeout=30)
         # Capture the provider and process in the slot: never read self.prov/self.proc from another generation.
         proc.finished.connect(lambda *_, p=proc, pv=prov, g=gen: self._done(p, pv, g))
         proc.errorOccurred.connect(lambda err, p=proc, pv=prov, g=gen: self._error(p, pv, g, err))
-        proc.start(exe, prov.auth_args())
+        proc.start(exe or prov.key, prov.auth_args() or ["--version"])
+        proc.closeWriteChannel()
 
     def _catalog_done(self, catalog, ok, msg):
         # A catalog result from before switching providers does not belong to this provider.
@@ -660,7 +648,14 @@ class AuthCheck(QtCore.QObject):
         if gen != self._gen:
             return
         ok = prov.auth_ok(out)
-        self.finished.emit(ok, "" if ok else f"{prov.name} is not logged in.")
+        result = getattr(proc, "result", None)
+        if result and result.timed_out:
+            self.finished.emit(False, f"{prov.name}: authentication check timed out. Test the executable in System diagnostics.")
+        elif result and (result.error or result.code != 0):
+            detail = Platform.service().redact(result.error or out.strip())[:500]
+            self.finished.emit(False, f"{prov.name}: connection check failed. {detail} Test the executable in System diagnostics.")
+        else:
+            self.finished.emit(ok, "" if ok else f"{prov.name} is not logged in.")
 
     def _error(self, proc, prov, gen, err):
         # FailedToStart is not followed by finished: otherwise the status would stay "checking…" forever.
@@ -796,12 +791,17 @@ class ClaudeRunner(QtCore.QObject):
             return
         exe = self.prov.exe()
         if not exe:
-            self.failed.emit(f"{self.prov.name} is not installed.")
+            detail = Platform.service().errors.get(self.prov.key, "Executable not found.")
+            self.failed.emit(f"{self.prov.name}: {detail} Open System diagnostics to configure or test its path.")
             return
         # "First turn" means no conversation to resume (a turn that failed before receiving an
         # ID does not count: the next one starts a new conversation and needs SYSTEM_PROMPT again).
-        args, env_extra, stdin_text = self.prov.build(
-            prompt, model, plan, self.session_id, not self.session_id, cwd, list(images))
+        try:
+            args, env_extra, stdin_text = self.prov.build(
+                prompt, model, plan, self.session_id, not self.session_id, cwd, list(images))
+        except (Platform.PlatformError, OSError) as e:
+            self.failed.emit(Platform.service().redact(str(e)))
+            return
         self.turns += 1
         self._buf = b""
         self._stderr = b""
@@ -812,13 +812,10 @@ class ClaudeRunner(QtCore.QObject):
         self.tools_seen = set()
 
         self._detach()                      # Never run two processes in the same conversation.
-        proc = self.proc = QtCore.QProcess(self)
-        env = QtCore.QProcessEnvironment.systemEnvironment()
-        env.insert("PATH", clean_path(env.value("PATH")))
-        for k, v in env_extra.items():
-            env.insert(k, v)
-        proc.setProcessEnvironment(env)
-        if cwd and os.path.isdir(cwd):
+        proc = self.proc = ManagedProcess(self, tool=self.prov.key,
+                                         timeout=Platform.service().preferences.get("request_timeout", 1800))
+        proc.env = env_extra
+        if cwd:
             proc.setWorkingDirectory(cwd)
         proc.readyReadStandardOutput.connect(self._read)
         proc.readyReadStandardError.connect(self._read_err)
@@ -879,17 +876,22 @@ class ClaudeRunner(QtCore.QObject):
             import FreeCAD
             with open(os.path.join(FreeCAD.getUserAppDataDir(), "chatcad_last.log"), "w",
                       encoding="utf-8") as f:
-                f.write(f"{self.prov.name} exit={code}\n{self.proc.arguments()}\n\n")
-                f.write(self._stderr.decode("utf-8", "replace"))
+                f.write(f"{self.prov.name} exit={code}\n\n")
+                f.write(Platform.service().redact(self._stderr.decode("utf-8", "replace")))
                 f.write("\n\n--- last output lines ---\n")
-                f.write("\n".join(r.decode("utf-8", "replace") for r in getattr(self, "_raw", [])))
+                f.write(Platform.service().redact("\n".join(r.decode("utf-8", "replace") for r in getattr(self, "_raw", []))))
         except Exception:
             pass
         if self._done:                      # "result" arrived before process exit.
             self.idle.emit()
             return
+        result = getattr(self.proc, "result", None)
+        if result and result.timed_out:
+            self.done(True, "The CLI request timed out. Increase the CLI request timeout in System diagnostics or simplify the request.")
+            return
         if status != QtCore.QProcess.NormalExit:
-            self.done(True, "Interrupted.")
+            detail = self._stderr.decode("utf-8", "replace").strip()[-400:]
+            self.done(True, f"{self.prov.name} terminated unexpectedly." + (f" {detail}" if detail else " Check System diagnostics."))
             return
         err = self._stderr.decode("utf-8", "replace").strip()
         if code != 0:

@@ -1,4 +1,4 @@
-# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: shared platform execution and diagnostics entry point; English-first translation and compatibility updates; original project by Vittuu.
 """Chat CAD side panel (docked on the left in FreeCAD).
 
 Visual components live in chatcad_widgets, colors in chatcad_theme (tokens) + chatcad.qss,
@@ -6,9 +6,11 @@ icons in chatcad_icons. Apply the stylesheet once to the QDockWidget (see instal
 
 import html
 import os
-import shutil
 import sys
 import time
+
+import chatcad_platform as Platform
+from chatcad_process import launch_login
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -20,7 +22,8 @@ except ImportError:                                       # Offscreen tests outs
 
 import chatcad_icons as I
 import chatcad_theme as TH
-from chatcad_backend import PROVIDERS, AuthCheck, ClaudeRunner, attachments_dir, provider
+from chatcad_backend import (PROVIDERS, AntigravityProvider, AuthCheck, ClaudeRunner,
+                             attachments_dir, provider)
 from chatcad_sketch import SketchDialog, blank_sheet
 from chatcad_theme import T, fmt_secs, set_prop
 from chatcad_widgets import (IMG_EXT, PLACEHOLDER, QUICK_ACTIONS, TOOL_META, WORKFLOWS, AnswerView,
@@ -150,8 +153,7 @@ class ChatPanel(QtWidgets.QWidget):
         add("refresh", "Check connection", self._recheck)
         if any(_is_local(p) for p in PROVIDERS):
             add("cpu", "Refresh local models", self._refresh_local_models)
-        if _is_local(self.runner.prov):
-            add("settings", "Configure local AI…", self._open_settings)
+        add("settings", "Settings and system diagnostics…", self._open_settings)
         m.addSeparator()
         add("folder", "Open attachments folder", self._open_attachments_dir)
         add("file-text", "Open last request log", self._open_log, os.path.exists(self._log_path()))
@@ -494,8 +496,8 @@ class ChatPanel(QtWidgets.QWidget):
             b.fit(max_w)
 
     def _sync_gear(self):
-        # Show the gear only for local AI; in narrow panels it moves to the "More options" menu.
-        self.title.gear_btn.setVisible(_is_local(self.runner.prov) and self.width() >= NARROW)
+        # Settings remain available for every provider; narrow panels use the More options menu.
+        self.title.gear_btn.setVisible(self.width() >= NARROW)
 
     # --- Actions ---
 
@@ -1008,8 +1010,9 @@ class ChatPanel(QtWidgets.QWidget):
 
     def _on_auth(self, ok, msg):
         prov = self.runner.prov
+        self._exe_cache.pop(prov.key, None)  # Host discovery may have completed in the auth worker.
         local = _is_local(prov)
-        if local:                       # The server supplies the model list: refresh the selector.
+        if local or (ok and hasattr(prov, "fetch_models")):
             self._fill_models(prov)
         self._online = bool(ok)
         self._auth_msg = msg or ""
@@ -1020,13 +1023,11 @@ class ChatPanel(QtWidgets.QWidget):
         elif local:
             title, body = self._local_problem(msg)
             self.banner.show_message("warn", title, body, prov.connect_label)
-        elif prov.exe() is None:
-            self.banner.show_message("error", f"{prov.name} is not installed",
-                                     html.escape(msg or "") + " Install the CLI and click Check again.")
         else:
-            self.banner.show_message("warn", f"{prov.name} is not logged in",
-                                     html.escape(f"Click Connect. {prov.login_hint} "
-                                                 "Then click Check again."),
+            self.banner.show_message("warn", f"{prov.name} is unavailable",
+                                     html.escape(msg or "Connection check failed.") + " " +
+                                     html.escape("Open System diagnostics to test the executable and permissions. "
+                                                 f"For login issues, click Connect. {prov.login_hint} Then click Check again."),
                                      getattr(prov, "login_label", "Connect"))
         self._set_busy(self.runner.busy())
 
@@ -1048,22 +1049,26 @@ class ChatPanel(QtWidgets.QWidget):
         return "Local AI is not ready", html.escape(msg or "")
 
     def _open_settings(self):
-        from chatcad_settings import LocalSettingsDialog
         prov = self.runner.prov if _is_local(self.runner.prov) else next(
             (p for p in PROVIDERS if _is_local(p)), None)
         if prov is None:
-            return
-        dlg = LocalSettingsDialog(prov, Gui.getMainWindow())
+            from chatcad_diagnostics import DiagnosticsDialog
+            dlg = DiagnosticsDialog(Gui.getMainWindow())
+        else:
+            from chatcad_settings import LocalSettingsDialog
+            dlg = LocalSettingsDialog(prov, Gui.getMainWindow())
         try:
             accepted = dlg.exec() == QtWidgets.QDialog.Accepted
         finally:
             dlg.deleteLater()
         if accepted:
-            self._sync_footnote()        # The address may now refer to a different computer (or to this one again).
-        if accepted and prov is self.runner.prov:
             if self._busy_state:
-                self._send_or_stop()     # Stop as with the Stop button (close the group, show "Interrupted").
-            self.new_chat()              # Server/model may have changed: discard the agent conversation.
+                self._send_or_stop()
+            self._exe_cache.clear()
+            Platform.reload_preferences()
+            AntigravityProvider.invalidate_models()
+            self._sync_footnote()        # The address may now refer to a different computer (or to this one again).
+            self.new_chat()              # Execution paths/scopes or server/model may have changed.
             self._recheck()
 
     def _open_login(self):
@@ -1082,23 +1087,7 @@ class ChatPanel(QtWidgets.QWidget):
         cmd = prov.login_cmd()
         if not (cmd and cmd[0]):
             return
-        import shlex
-        title = "Login - " + prov.name
-        if sys.platform == "win32":
-            QtCore.QProcess.startDetached("cmd.exe", ["/c", "start", title, "cmd", "/k"] + cmd)
-            return
-        line = " ".join(shlex.quote(c) for c in cmd)
-        if sys.platform == "darwin":
-            script = f'tell application "Terminal" to do script "{line}"'
-            QtCore.QProcess.startDetached("osascript", ["-e", script, "-e", 'tell application "Terminal" to activate'])
-            return
-        for term, args in (("x-terminal-emulator", ["-e"]), ("gnome-terminal", ["--"]),
-                           ("konsole", ["-e"]), ("xterm", ["-e"])):
-            if shutil.which(term):
-                QtCore.QProcess.startDetached(term, args + ["sh", "-c", f"{line}; exec $SHELL"])
-                return
-        QtWidgets.QMessageBox.information(
-            self, title, f"Open a terminal and run:\n\n{line}\n\nThen click Check again in the panel.")
+        self._login_process = launch_login(prov.key, cmd[1:], self)
 
     def _apply_provider(self, key, initial=False):
         prov = provider(key)

@@ -1,4 +1,4 @@
-# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: diagnostics and managed-process checks; English-first translation; original project by Vittuu.
 """Offscreen Chat CAD UI tests (theme, icons, Markdown, steps and the full panel).
 Do not launch FreeCAD or contact Ollama/CLIs: FreeCADGui is fake; connection checking,
 prewarming and sending use fake implementations. The FreeCAD user folder is always
@@ -498,7 +498,7 @@ def test_panel(dock, panel):
         pump(30)
         ok = panel.runner.prov is prov and App.ParamGet(P.PREFS).GetString("Provider") == prov.key
         local = getattr(prov, "in_process", False)
-        ok = ok and panel.title.gear_btn.isVisibleTo(panel.title) == local
+        ok = ok and panel.title.gear_btn.isVisibleTo(panel.title) == (panel.width() >= P.NARROW)
         check(f"provider_{prov.key}", ok, panel.title.state.text())
         check(f"provider_{prov.key}_status", panel.title.state.text().endswith("ready"), panel.title.state.text())
     # Save model choice per provider.
@@ -945,7 +945,8 @@ def test_cli_process(dock, panel):
         panel._apply_provider("claude")
         for _ in range(200):                           # No process left running at the end (os._exit on Windows).
             pump(25)
-            if not any(p.state() != QtCore.QProcess.NotRunning for p in panel.findChildren(QtCore.QProcess)):
+            from chatcad_process import ManagedProcess
+            if not any(p.state() != QtCore.QProcess.NotRunning for p in panel.findChildren(ManagedProcess)):
                 break
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
@@ -1189,6 +1190,11 @@ def test_sketch_and_settings():
         check("settings_themed", sd.objectName() == "ccSettings" and sd.findChild(QtWidgets.QPushButton, "ccPrimary"))
         shot(sd, "06_config_ia_local")
         check("settings_combo_chevron", isinstance(sd.backend, CS.Combo) and isinstance(sd.vision, CS.Combo))
+        check("settings_diagnostics_tab", sd.diagnostics is not None and "codex" in sd.diagnostics.paths)
+        sd.diagnostics._report["api_key"] = "must-not-copy"
+        sd.diagnostics._copy()
+        check("diagnostics_copy_redacts_secrets", "must-not-copy" not in APP.clipboard().text()
+              and "REDACTED" in APP.clipboard().text())
         fw = sd.focusWidget()
         check("settings_no_focus_ring_on_open", not isinstance(fw, (QtWidgets.QComboBox, QtWidgets.QLineEdit)),
               type(fw).__name__)

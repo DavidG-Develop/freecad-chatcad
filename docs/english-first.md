@@ -2,6 +2,8 @@
 
 Created 2026-11-30 for the English-first development phase. Original Chat CAD project by Vittuu; the original LGPL-2.1 license and all attribution remain intact. Every modified source, test, stylesheet, metadata and README file carries a dated modification notice. LICENSE itself is unchanged.
 
+Modified 2026-11-30: this is the historical translation-phase report. The later [cross-platform development report](platform-development.md) records current process architecture, test counts and the fix for the Codex cache-path issue below. Current minimum FreeCAD is 1.1.4. Statements about unchanged architecture/metadata and issues left unchanged below describe the translation phase only.
+
 ## Scope
 
 Translated addon-owned UI labels, accessibility names, dialogs, tooltips, settings, notifications, console/log output, CLI and local-agent instructions, vision instructions, error hints, Python comments/docstrings, test prose and installation/documentation text. New parameter names and example prompts use English. No localization framework, provider, dependency or architectural change was introduced.
