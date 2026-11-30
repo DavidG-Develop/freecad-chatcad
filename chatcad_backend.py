@@ -1,4 +1,5 @@
 # Modified 2026-11-30: centralized platform/process/MCP support; English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: Codex execution environments, invocation resources and asynchronous container catalogs.
 """Run CLI agents (Claude Code, Codex, Antigravity) headlessly and translate their
 events into shared Qt signals for the panel."""
 
@@ -10,6 +11,7 @@ from pathlib import Path
 
 import chatcad_platform as Platform
 from chatcad_process import ManagedProcess
+from chatcad_process import BackgroundTask
 
 try:
     from PySide import QtCore                       # FreeCAD shim
@@ -310,18 +312,16 @@ class CodexProvider(Provider):
     login_hint = "In the terminal that opens, sign in with your ChatGPT account."
 
     def exe(self):
-        candidate = Platform.service().discover(self.key)
+        candidate = Platform.service().execution(self.key).candidate()
         return candidate.path if candidate else None
 
     def models(self):
         out = [("Default", "")]
         try:
-            cache = Platform.service().codex_cache()
-            if cache is None:
-                Platform.service().errors["codex_models"] = "Using the account default model: host-only Codex cache is not read from the sandbox."
+            execution = Platform.service().execution(self.key)
+            data = execution.model_cache()
+            if data is None:
                 return out
-            with cache.open(encoding="utf-8") as f:
-                data = json.load(f)
             for m in data.get("models", [])[:6]:
                 if m.get("slug") and "review" not in m["slug"]:
                     out.append((m.get("display_name") or m["slug"], m["slug"]))
@@ -329,6 +329,33 @@ class CodexProvider(Provider):
         except (OSError, ValueError, TypeError, AttributeError) as e:
             Platform.service().errors["codex_models"] = "Using the account default model: could not read the Codex model cache (" + str(e) + ")."
         return out
+
+    def fetch_models(self, parent, done):
+        execution = Platform.service().execution(self.key)
+        if not execution.async_catalog or execution.models_loaded:
+            return False
+        old = getattr(self, '_model_task', None)
+        if old:
+            if getattr(old, 'execution', None) is execution:
+                return True
+            old.cancel()
+            old.deleteLater()
+        task = self._model_task = BackgroundTask(lambda: execution.refresh_models(task.cancelled), parent)
+        task.execution = execution
+        def destroyed(*_):
+            if self._model_task is task:
+                task.cancel()
+                self._model_task = None
+        parent.destroyed.connect(destroyed)
+        def finished(_report):
+            if self._model_task is not task:
+                return
+            self._model_task = None
+            task.deleteLater()
+            done()
+        task.finished.connect(finished)
+        task.start()
+        return True
 
     def auth_args(self):
         return ["login", "status"]
@@ -340,6 +367,7 @@ class CodexProvider(Provider):
         return [self.exe(), "login"]
 
     def build(self, prompt, model, plan, session, first_turn, cwd, images=()):
+        execution = Platform.service().execution(self.key)
         cmd, mcp_args = mcp_server_cmd(self.key)
         args = ["exec"]
         if session:
@@ -348,11 +376,7 @@ class CodexProvider(Provider):
         # Use one "-i <path>" per image; Codex also splits each value on commas
         # (value_delimiter=','), so paths containing commas are copied to paths without them.
         for path in images:
-            path = _comma_free(path)
-            candidate = Platform.service().discover(self.key)
-            if candidate and candidate.scope == "host":
-                path = Platform.service().stage_for_host(path)
-            args += ["-i", path]
+            args += ["-i", execution.image_argument(path, _comma_free)]
         args += ["--json", "--skip-git-repo-check",
                  # FreeCAD MCP: always loaded, with tools visible and approved.
                  "--disable", "tool_search_always_defer_mcp_tools",
@@ -366,8 +390,7 @@ class CodexProvider(Provider):
                  # the second turn onward would use the config (a "trusted" folder means workspace-write).
                  "-c", 'sandbox_mode="read-only"']
         if not session and cwd:
-            candidate = Platform.service().discover(self.key)
-            args += ["-C", Platform.service().host_path(cwd) if candidate and candidate.scope == "host" else cwd]
+            args += ["-C", execution.working_directory(cwd)]
         if model:
             args += ["-m", model]
         if session:
@@ -721,6 +744,11 @@ class ClaudeRunner(QtCore.QObject):
     # Calls used by providers ------------------------------------------------
     def session(self, sid):
         if sid:
+            invocation = getattr(self.proc, 'invocation', None)
+            if invocation and not invocation.bind_session(sid):
+                self.stop()
+                self.failed.emit('This Codex conversation is already active in another request. Wait for it to finish before resuming.')
+                return
             self.session_id = sid
 
     def text_break(self):
@@ -738,6 +766,8 @@ class ClaudeRunner(QtCore.QObject):
     def done(self, error, msg):
         if not self._done:
             self._done = True
+            if error:
+                msg = Platform.service().execution(self.prov.key).explain_error(msg)
             self.finished.emit({"is_error": error, "result": msg})
 
     # Control --------------------------------------------------------------------
@@ -789,6 +819,9 @@ class ClaudeRunner(QtCore.QObject):
             self._local().send(prompt, model=model, plan=plan, cwd=cwd, images=images,
                                use_selection=use_selection)
             return
+        if self.busy():
+            self.failed.emit('This conversation is already running. Wait for completion or stop it before sending another request.')
+            return
         exe = self.prov.exe()
         if not exe:
             detail = Platform.service().errors.get(self.prov.key, "Executable not found.")
@@ -796,10 +829,15 @@ class ClaudeRunner(QtCore.QObject):
             return
         # "First turn" means no conversation to resume (a turn that failed before receiving an
         # ID does not count: the next one starts a new conversation and needs SYSTEM_PROMPT again).
+        invocation = None
         try:
+            execution = Platform.service().execution(self.prov.key)
+            invocation = execution.new_invocation(cwd, images, self.session_id)
             args, env_extra, stdin_text = self.prov.build(
-                prompt, model, plan, self.session_id, not self.session_id, cwd, list(images))
+                prompt, model, plan, self.session_id, not self.session_id, invocation.cwd, invocation.images)
         except (Platform.PlatformError, OSError) as e:
+            if invocation:
+                invocation.close()
             self.failed.emit(Platform.service().redact(str(e)))
             return
         self.turns += 1
@@ -813,10 +851,10 @@ class ClaudeRunner(QtCore.QObject):
 
         self._detach()                      # Never run two processes in the same conversation.
         proc = self.proc = ManagedProcess(self, tool=self.prov.key,
-                                         timeout=Platform.service().preferences.get("request_timeout", 1800))
+                                         timeout=Platform.service().preferences.get("request_timeout", 1800), invocation=invocation)
         proc.env = env_extra
-        if cwd:
-            proc.setWorkingDirectory(cwd)
+        if invocation.cwd:
+            proc.setWorkingDirectory(invocation.cwd)
         proc.readyReadStandardOutput.connect(self._read)
         proc.readyReadStandardError.connect(self._read_err)
         proc.finished.connect(self._exited)

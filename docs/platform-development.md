@@ -2,6 +2,8 @@
 
 Created 2026-11-30. Original Chat CAD by Vittuu; original LGPL-2.1 license and attribution retained. This report supersedes the platform findings in the historical [English-first report](english-first.md); translation decisions and retained compatibility identifiers still apply.
 
+Modified 2026-11-30: this records the earlier platform phase. The later [Docker execution report](docker-development.md) documents current architecture, files, test counts and remaining integration checks.
+
 ## Audit and original problems
 
 The audit covered every Python module, metadata, stylesheet, documentation, fixtures and test script, including subprocess/shell calls, provider configuration, environment mutation, paths and existing FreeCAD APIs.

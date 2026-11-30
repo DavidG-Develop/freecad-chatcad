@@ -1,4 +1,5 @@
 # Created 2026-11-30: pure command-contract tests. Original Chat CAD by Vittuu; LGPL-2.1.
+# Modified 2026-11-30: Docker Codex uses the same provider and safety/session protocol.
 """Inspect actual provider builders without importing Qt or contacting an AI service."""
 import ast
 import base64
@@ -118,6 +119,32 @@ class ProviderContracts(unittest.TestCase):
         self.svc.preferences["allow_host"] = False
         self.svc.preferences["scopes"]["ollama"] = "auto"
         self.assertEqual(provider.connect_label, "Configure")
+
+    def test_docker_codex_preserves_build_sessions_plan_and_sandbox(self):
+        shared = self.home / 'Docker shared, ü'
+        shared.mkdir()
+        self.svc.preferences['codex_execution'] = {'environment': 'docker', 'shared_workspace': str(shared),
+                                                 'codex': 'container-codex', 'uvx': 'container-uvx'}
+        self.svc.invalidate()
+        env = self.svc.execution('codex')
+        source = self.home / 'outside, image ü.png'
+        source.write_bytes(b'image')
+        inv = env.new_invocation('/outside/document folder', [source])
+        self.addCleanup(inv.close)
+        codex = self.ns['CodexProvider']()
+        first, extra, prompt = codex.build('part', 'chosen-model', True, None, True, inv.cwd, inv.images)
+        resumed, _, _ = codex.build('continue', '', False, 'thread-id', False, inv.cwd)
+        self.assertEqual(codex.exe(), 'container-codex')
+        self.assertEqual(first[first.index('-C') + 1], '/workspace')
+        self.assertEqual(first[first.index('-i') + 1], inv.images[0])
+        self.assertIn('mcp_servers.freecad.command="container-uvx"', first)
+        self.assertIn('sandbox_mode="read-only"', first)
+        self.assertIn('sandbox_mode="read-only"', resumed)
+        self.assertEqual(resumed[:2], ['exec', 'resume'])
+        self.assertEqual(resumed[-2:], ['thread-id', '-'])
+        self.assertTrue(prompt.startswith(self.ns['PLAN_NOTE']))
+        self.assertEqual(extra, {})
+        self.assertNotIn(str(self.home), json.dumps(first))
 
 
 if __name__ == "__main__":

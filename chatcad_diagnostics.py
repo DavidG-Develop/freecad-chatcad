@@ -1,4 +1,5 @@
 # Created 2026-11-30: system diagnostics UI. Original Chat CAD by Vittuu; LGPL-2.1.
+# Modified 2026-11-30: Codex execution selection and Docker diagnostics.
 """Diagnostics tab for the existing settings dialog, using the existing widget styling."""
 import json
 import threading
@@ -9,7 +10,9 @@ except ImportError:
     from PySide6 import QtCore, QtWidgets
 
 import chatcad_platform as P
+import chatcad_theme as TH
 from chatcad_process import BackgroundTask
+from chatcad_execution_ui import CodexExecutionWidget
 
 
 class DiagnosticsWidget(QtWidgets.QWidget):
@@ -38,6 +41,15 @@ class DiagnosticsWidget(QtWidgets.QWidget):
         security.setWordWrap(True)
         security.setObjectName("ccHint")
         root.addWidget(security)
+        self.execution = CodexExecutionWidget(svc.preferences.get('codex_execution'), self)
+        self.execution.requested.connect(self._run)
+        root.addWidget(self.execution)
+        try:
+            import FreeCAD
+            selected = FreeCAD.ParamGet('User parameter:Plugins/ChatCAD').GetString('Provider', 'claude')
+        except ImportError:
+            selected = 'claude'
+        self.set_provider(selected)
         grid = QtWidgets.QGridLayout()
         for col, label in enumerate(("Tool", "Executable override (blank = automatic)", "Run in", "")):
             grid.addWidget(QtWidgets.QLabel(label), 0, col)
@@ -47,7 +59,7 @@ class DiagnosticsWidget(QtWidgets.QWidget):
             path.setPlaceholderText("Automatic discovery")
             self.paths[tool] = path
             grid.addWidget(path, row, 1)
-            scope = QtWidgets.QComboBox()
+            scope = TH.SettingsCombo()
             for label, key in (("Automatic", "auto"), ("Inside FreeCAD environment", "local"), ("Flatpak host", "host")):
                 scope.addItem(label, key)
             scope.setCurrentIndex(max(0, scope.findData(svc.preferences.get("scopes", {}).get(tool, "auto"))))
@@ -90,11 +102,16 @@ class DiagnosticsWidget(QtWidgets.QWidget):
         self._render()
         parent.finished.connect(self._close_workers)
         self.destroyed.connect(self._close_workers)
+        TH.style_settings(self)
 
     def values(self):
         return {"allow_host": self.host.isChecked(), "request_timeout": self.timeout.value(),
+                'codex_execution': self.execution.values(),
                 "overrides": {t: w.text().strip() for t, w in self.paths.items()},
                 "scopes": {t: w.currentData() for t, w in self.scopes.items()}}
+
+    def set_provider(self, key):
+        self.execution.setVisible(key == 'codex')
 
     def save(self):
         import FreeCAD
@@ -104,11 +121,18 @@ class DiagnosticsWidget(QtWidgets.QWidget):
         if self._worker:
             return
         svc = self._service = P.RuntimeService(self.original.info, self.values(), self.original.env)
+        svc.errors.update({key: value for key, value in self.original.errors.items() if key.startswith('docker_')})
         self.output.setPlainText("Testing…")
         for b in (*self.test_buttons, self.refresh, self.mcp):
             b.setEnabled(False)
+        self.execution.set_busy(True)
 
         def work():
+            execution = svc.execution('codex')
+            if kind == 'containers':
+                return {'docker_containers': execution.list_containers(worker.cancelled)}
+            if kind == 'docker' or (kind == 'tool' and tool in ('codex', 'docker') and execution.kind == 'docker'):
+                return {'docker': execution.connection_test(worker.cancelled)}
             if kind == "mcp":
                 return {"mcp": svc.test_mcp()}
             return svc.diagnostics(tools=[tool] if tool else None, probe=True)
@@ -129,6 +153,9 @@ class DiagnosticsWidget(QtWidgets.QWidget):
             worker.deleteLater()
         for b in (*self.test_buttons, self.refresh, self.mcp):
             b.setEnabled(True)
+        self.execution.set_busy(False)
+        if 'docker_containers' in report:
+            self.execution.set_containers(report['docker_containers'])
         self._render()
 
     def _render(self):
@@ -168,3 +195,4 @@ class DiagnosticsDialog(QtWidgets.QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.resize(840, 680)
+        TH.style_settings(self)

@@ -1,4 +1,5 @@
 # Created 2026-11-30: managed Qt process adapter. Original Chat CAD by Vittuu; LGPL-2.1.
+# Modified 2026-11-30: provider-independent execution environments and invocation cleanup.
 """Nonblocking Qt adapter for the shared process owner; retains the runner's signal API."""
 import queue
 import threading
@@ -54,10 +55,12 @@ class ManagedProcess(QtCore.QObject):
     errorOccurred = QtCore.Signal(object)
     _completed = QtCore.Signal(object)
 
-    def __init__(self, parent=None, tool="", timeout=1800, validate=True):
+    def __init__(self, parent=None, tool="", timeout=1800, validate=True, invocation=None):
         super().__init__(parent)
         self.service = P.service()  # Snapshot FreeCAD paths/settings on the GUI thread.
         self.tool, self.timeout, self.validate = tool, timeout, validate
+        self.execution = self.service.execution(tool)
+        self.invocation = invocation
         self._state = QtCore.QProcess.NotRunning
         self._out, self._err = bytearray(), bytearray()
         self._lock = threading.RLock()
@@ -86,20 +89,11 @@ class ManagedProcess(QtCore.QObject):
         self._state = QtCore.QProcess.Starting
 
         def work():
+            command = None
             try:
-                if self.tool in P.TOOLS and self.validate:
-                    exe = self.service.resolve_for_execution(self.tool, self._cancelled)
-                    # A host CLI must launch host MCP dependencies, never sandbox paths.
-                    if self.tool in ("claude", "codex", "agy") and exe.scope == "host":
-                        uvx = self.service.discover_host("uvx", self._cancelled)
-                        if not uvx:
-                            raise P.PlatformError(self.service.errors.get("uvx", "Host uvx unavailable."))
-                        self.service.validate(uvx, self._cancelled)
-                else:
-                    exe = P.Executable(program)
-                self.service.verify_host_access(exe, self.cwd, self._cancelled)
-                command = self.service.login_command(exe, args) if self.login else \
-                    self.service.command(exe, args, self.cwd, self.env)
+                exe = self.execution.prepare(program, self._cancelled) if self.validate else P.Executable(program)
+                command = self.execution.command(exe, args, self.cwd, self.env,
+                    invocation=self.invocation, login=self.login, cancelled=self._cancelled)
                 if self._cancelled.is_set():
                     self._completed.emit(P.Result(-1, error="Request cancelled.", cancelled=True))
                     return
@@ -117,6 +111,11 @@ class ManagedProcess(QtCore.QObject):
                 result = owned.wait(self.timeout, close_input=False)
             except Exception as e:
                 result = P.Result(-1, error=self.service.redact(str(e)), cancelled=self._cancelled.is_set())
+            finally:
+                if self.invocation:
+                    self.invocation.close()
+                elif command and command.lifecycle:
+                    command.lifecycle.close()
             try:
                 self._completed.emit(result)
             except RuntimeError:  # QApplication/parent already destroyed; the process was reaped.

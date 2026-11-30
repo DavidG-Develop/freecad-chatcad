@@ -1,4 +1,5 @@
 # Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: isolated settings palettes and readable combo popup lists.
 """Chat CAD theme tokens (derived from the active FreeCAD theme)."""
 import os
 import re
@@ -47,6 +48,26 @@ LIGHT = {
 T = {}          # Active tokens (populated by tokens()).
 
 
+class SettingsCombo(QtWidgets.QComboBox):
+    """Visible chevron regardless of the host's native arrow image/theme."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setProperty('ccPaintedArrow', True)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        t = ensure()
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        pen = QtGui.QPen(QtGui.QColor(t['text2'] if self.isEnabled() else t['text4']))
+        pen.setWidthF(1.6)
+        painter.setPen(pen)
+        x, y = self.width() - 15, self.height() / 2
+        painter.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(x - 4, y - 2),
+                             QtCore.QPointF(x, y + 2), QtCore.QPointF(x + 4, y - 2)]))
+        painter.end()
+
+
 def _mix(a, b, t):
     a, b = QtGui.QColor(a), QtGui.QColor(b)
     return QtGui.QColor(round(a.red() + (b.red() - a.red()) * t),
@@ -88,6 +109,35 @@ def tokens(dark=None):
 def ensure():
     """Ensure tokens exist (for widgets created outside install(), e.g. tests and dialogs)."""
     return T or tokens()
+
+
+def style_settings(root):
+    """Isolate settings pages and popup windows from the host's mixed theme palette."""
+    t = ensure()
+    root.setProperty('chatcadSettings', True)
+    palette = QtGui.QPalette(root.palette())
+    for role, key in ((QtGui.QPalette.Window, 'bg'), (QtGui.QPalette.WindowText, 'text'),
+                      (QtGui.QPalette.Base, 'surface'), (QtGui.QPalette.AlternateBase, 'raised'),
+                      (QtGui.QPalette.Text, 'text'), (QtGui.QPalette.Button, 'raised'),
+                      (QtGui.QPalette.ButtonText, 'text'), (QtGui.QPalette.Highlight, 'selection'),
+                      (QtGui.QPalette.HighlightedText, 'text')):
+        palette.setColor(role, QtGui.QColor(t[key]))
+    palette.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.Text, QtGui.QColor(t['text3']))
+    palette.setColor(QtGui.QPalette.Disabled, QtGui.QPalette.WindowText, QtGui.QColor(t['text3']))
+    root.setPalette(palette)
+    root.setStyleSheet(load_qss())
+    for combo in root.findChildren(QtWidgets.QComboBox):
+        # Explicit QListView avoids native menu popups that ignore the dialog's QSS.
+        view = QtWidgets.QListView(combo)
+        combo.setView(view)
+        combo.setPalette(palette)
+        view.setPalette(palette)
+        view.setStyleSheet(
+            'QListView { background: %s; color: %s; border: 1px solid %s; padding: 4px; outline: none; }'
+            'QListView::item { min-height: 26px; padding: 2px 8px; color: %s; }'
+            'QListView::item:selected { background: %s; color: %s; }'
+            'QListView::item:disabled { color: %s; }' %
+            (t['raised'], t['text'], t['border2'], t['text'], t['selection'], t['text'], t['text3']))
 
 
 def load_qss(path=None, t=None):

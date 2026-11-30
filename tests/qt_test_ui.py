@@ -1,4 +1,5 @@
 # Modified 2026-11-30: diagnostics and managed-process checks; English-first translation; original project by Vittuu.
+# Modified 2026-11-30: Codex native/Docker settings visibility and values.
 """Offscreen Chat CAD UI tests (theme, icons, Markdown, steps and the full panel).
 Do not launch FreeCAD or contact Ollama/CLIs: FreeCADGui is fake; connection checking,
 prewarming and sending use fake implementations. The FreeCAD user folder is always
@@ -1191,6 +1192,25 @@ def test_sketch_and_settings():
         shot(sd, "06_config_ia_local")
         check("settings_combo_chevron", isinstance(sd.backend, CS.Combo) and isinstance(sd.vision, CS.Combo))
         check("settings_diagnostics_tab", sd.diagnostics is not None and "codex" in sd.diagnostics.paths)
+        check('settings_theme_scope_survives_tab_pages', sd.property('chatcadSettings')
+              and sd.diagnostics.property('chatcadSettings'))
+        popup = sd.backend.view()
+        check('settings_popup_uses_themed_list', isinstance(popup, QtWidgets.QListView)
+              and TH.T['text'] in popup.styleSheet() and TH.T['raised'] in popup.styleSheet())
+        check('settings_form_stays_top_aligned', bool(sd._server_form.formAlignment() & QtCore.Qt.AlignTop))
+        execution = sd.diagnostics.execution
+        sd.diagnostics.set_provider('codex')
+        check('codex_execution_native_default', execution.values()['environment'] == 'native' and execution.docker.isHidden())
+        execution.environment.setCurrentIndex(execution.environment.findData('docker'))
+        check('codex_execution_docker_fields', not execution.docker.isHidden()
+              and execution.values()['container'] == 'freecad_codex'
+              and execution.values()['workspace'] == '/workspace')
+        execution.set_containers(['freecad_codex', 'other-container'])
+        check('codex_execution_container_refresh_preserves_selection', execution.container.currentText() == 'freecad_codex'
+              and execution.container.findText('other-container') >= 0)
+        execution.environment.setCurrentIndex(execution.environment.findData('native'))
+        sd.diagnostics.set_provider('local')
+        check('codex_execution_hidden_for_other_providers', execution.isHidden())
         sd.diagnostics._report["api_key"] = "must-not-copy"
         sd.diagnostics._copy()
         check("diagnostics_copy_redacts_secrets", "must-not-copy" not in APP.clipboard().text()

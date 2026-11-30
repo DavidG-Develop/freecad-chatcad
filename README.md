@@ -1,12 +1,14 @@
 # Chat CAD for FreeCAD
 
-Modified 2026-11-30: English-first translation, centralized platform support and diagnostics; original project by Vittuu.
+Modified 2026-11-30: English-first translation, platform diagnostics and Docker-based Codex execution; original project by Vittuu.
 
 An AI agent side panel for [FreeCAD](https://www.freecad.org/). Describe a part, point at a face, or scribble on the 3D view, and an agent models it for you as a **parametric** FreeCAD document you can keep tweaking by hand.
 
 Pick the agent you like: **Claude Code**, **OpenAI Codex**, **Google Antigravity**, or a **local model** through [Ollama](https://ollama.com) (or any OpenAI-compatible server such as LM Studio), on your own computer or on another PC of yours with a GPU.
 
-> **Status: alpha.** This English-first fork targets **FreeCAD 1.1.4+**, prioritizing Ubuntu 24.04 with FreeCAD Flatpak, native Linux and AppImage. Shared executable discovery, managed processes and system diagnostics are implemented. **92 automated tests pass on Linux; no FreeCAD/distribution runtime was available for this revision.** Windows and macOS require runtime verification; strict Snap cannot launch host CLIs. See the [platform compatibility matrix and installation guide](docs/platform-support.md), [development/test report](docs/platform-development.md) and historical [translation report](docs/english-first.md). Original Windows 11 results below predate these changes.
+**Codex can run natively or in an existing Docker container.** Docker mode keeps FreeCAD on the desktop and runs Codex plus its MCP child in the container, using its existing authentication/configuration/sessions. No native Codex or uv/uvx installation is needed. See [Docker Codex setup](docs/docker-codex.md).
+
+> **Status: alpha.** This English-first fork targets **FreeCAD 1.1.4+**, prioritizing Ubuntu 24.04 with FreeCAD Flatpak, native Linux and AppImage. Native remains the default execution environment; Docker Codex is experimental. Automated tests cover mocked platforms and real Linux helper processes; no actual FreeCAD, Docker/Flatpak or provider runtime was available for this revision. Windows and macOS require runtime verification; strict Snap cannot launch host CLIs. See the [platform matrix](docs/platform-support.md), [Docker guide](docs/docker-codex.md), [current development report](docs/docker-development.md) and historical [translation report](docs/english-first.md). Original Windows 11 results below predate these changes.
 
 > [!WARNING]
 > **Local AI is not there yet.** The local provider works and is fully integrated, but in our tests local models (qwen3:8b, qwen3.5:9b, qwen3.8:27b, on a laptop CPU and on a desktop GPU) only handled simple parts; **every real multi-feature part failed**, even when asked one feature at a time. For real work, use Codex, Claude Code or Antigravity. See [Tests](#tests) for the numbers and photos.
@@ -25,6 +27,7 @@ Pick the agent you like: **Claude Code**, **OpenAI Codex**, **Google Antigravity
 - **Safety nets:** a backup copy (`<name>.antes-<action>.FCStd`) before changes, each local-agent step is one undo entry (`Ctrl+Z`), failed steps are rolled back automatically, and an automatic check (valid single solid, no broken objects) runs before the agent may say "done".
 - **Agent / Plan modes:** *Agent* edits the model; *Plan* only discusses and proposes.
 - **System diagnostics:** test executable paths/versions and MCP connectivity, set path overrides and execution scopes, refresh information and copy a redacted report. Flatpak host execution requires explicit consent and OS permission.
+- **Codex execution environments:** Native or Docker, with a running-container selector, shared-workspace staging, container-side dependency/authentication/RPC checks and invocation-specific cancellation.
 
 <p align="center">
   <img src="docs/panel-start.png" width="31%" alt="Start screen">
@@ -42,13 +45,13 @@ FreeCAD ── Chat CAD ───┤                                            
   panel                └─ Local provider ──> Ollama / OpenAI-compatible HTTP ──> tools run in-process ┘
 ```
 
-- **CLI providers** run the agent CLI headless, stream its JSON events into the chat, and give it exactly one MCP server: [freecad-mcp](https://github.com/neka-nat/freecad-mcp), which drives the running FreeCAD.
+- **CLI providers** run headless, stream JSON events into chat, and configure [freecad-mcp](https://github.com/neka-nat/freecad-mcp) to drive the running FreeCAD. Codex can run in Docker with a stdio MCP child inside that same container, reaching FreeCAD's desktop XML-RPC server over host loopback. Existing provider configuration files are preserved.
 - **Local provider** runs its own agent loop inside FreeCAD (no CLI, no MCP): a small, fixed tool set (`run_python`, `get_document`, `set_parameter`, `view_screenshot`), short English prompts for 4–30B models (translated from the original tuned prompts), helpers such as `param()`, `liga()`, `arestas()` and `arredonda()`, error hints in English, and guards against the classic small-model failures (tool calls written as text, code shown instead of run, promising an action and stopping, answers cut by the length limit, the same failing call repeated).
 
 ## Requirements
 
 1. **FreeCAD 1.1.4 or a newer compatible release.** See the [platform matrix](docs/platform-support.md#compatibility-matrix) for actual verification status.
-2. **For the CLI providers:** [uv](https://docs.astral.sh/uv/) (to run `freecad-mcp` with `uvx`) and **the freecad-mcp FreeCAD addon**: copy `addon/FreeCADMCP` from [neka-nat/freecad-mcp](https://github.com/neka-nat/freecad-mcp) into your FreeCAD `Mod` folder, restart FreeCAD, switch to the **MCP Addon** workbench and enable **FreeCAD MCP → Auto-Start Server**. Then at least one CLI, logged in:
+2. **For native CLI providers:** [uv](https://docs.astral.sh/uv/) (to run `freecad-mcp` with `uvx`) and **the freecad-mcp FreeCAD addon**: copy `addon/FreeCADMCP` from [neka-nat/freecad-mcp](https://github.com/neka-nat/freecad-mcp) into your FreeCAD `Mod` folder, restart FreeCAD, switch to the **MCP Addon** workbench and enable **FreeCAD MCP → Auto-Start Server**. Then at least one CLI, logged in:
    - [Claude Code](https://docs.claude.com/en/docs/claude-code): run `claude` once and `/login`.
    - [Codex CLI](https://github.com/openai/codex): `codex login`. The panel passes its MCP config on the command line.
    - [Antigravity CLI](https://antigravity.google/docs/cli) (`agy`): log in once, then register the server and allow its tools (headless mode can't ask):
@@ -57,6 +60,7 @@ FreeCAD ── Chat CAD ───┤                                            
      ```
      and merge `mcp(freecad/*)` into `permissions.allow` in the provider's existing `~/.gemini/antigravity-cli/settings.json`. Preserve other permissions, servers and credentials; inspect any existing `freecad` registration first.
 3. **For the local provider:** [Ollama](https://ollama.com) with at least one model that supports tools, e.g. `ollama pull qwen3.5:9b` (tools + vision). No MCP addon or uv needed. See [Local models](#local-models).
+4. **For Docker Codex:** a running Linux Docker Engine container with Codex, uvx/Python, host networking, mounted Codex/agent profiles and a dedicated shared workspace. The desktop FreeCAD MCP addon is still required; native Codex/uvx are not. See the [Ubuntu 24.04 Dockerfile and complete setup](docs/docker-codex.md#build-an-example-ubuntu-2404-image).
 
 The panel shows a banner when the selected provider is missing, logged out or unreachable (with a **Start Ollama** button for the local one).
 
@@ -73,16 +77,18 @@ This manual step may download packages and a compatible Python. Chat CAD's gener
 **Option A: git clone into the Mod folder**
 
 ```bash
-git clone https://github.com/Vittuu/freecad-chatcad.git
+git clone https://github.com/DavidG-Develop/freecad-chatcad.git
 ```
 
-The URL above is the original upstream repository; use your English-first fork's URL to install these changes. Clone into `Mod` beneath the directory reported by `FreeCAD.getUserAppDataDir()` in FreeCAD's Python console, then restart FreeCAD. The panel opens on the left. This avoids guessing versioned, portable, Flatpak or Snap profile paths.
+Clone this English-first fork into `Mod` beneath the directory reported by `FreeCAD.getUserAppDataDir()` in FreeCAD's Python console, then restart FreeCAD. The panel opens on the left. This avoids guessing versioned, portable, Flatpak or Snap profile paths. Original upstream attribution remains in [Credits](#credits).
 
 **Option B: Addon Manager custom repository**
 
-*Edit → Preferences → Addon Manager → Custom repositories*: add your fork's URL and branch, then install **Chat CAD**. The upstream source is `https://github.com/Vittuu/freecad-chatcad` (branch `main`).
+*Edit → Preferences → Addon Manager → Custom repositories*: add `https://github.com/DavidG-Develop/freecad-chatcad` with branch `main`, then install **Chat CAD**. The original upstream source is `https://github.com/Vittuu/freecad-chatcad`.
 
 Follow the [platform installation guide](docs/platform-support.md) for native Linux, AppImage, Flatpak, Snap, Windows installer/portable and macOS bundles. For Flatpak, host execution is optional, requires a security review and explicit consent, and never grants permissions automatically. Strict Snap has documented limitations. Open **Settings → System diagnostics** to select local/host scope, override executable paths or test dependencies.
+
+For **Docker Codex**, select Codex, open Settings → System diagnostics → Codex execution, choose **Docker**, and set the running container (`freecad_codex`), container workspace (`/workspace`) and host shared workspace (`~/freecad_codex_workspace`). Use **Test connection**, then Save. Read the [Docker guide](docs/docker-codex.md) for required mounts, manual container start/stop/login commands, Flatpak's specific permissions and sandbox troubleshooting. The addon never creates containers or relaxes sandbox restrictions.
 
 ## Local models
 
@@ -155,7 +161,7 @@ Same part, split into 8 short messages in one conversation (basket, back plate, 
 
 ### Automated test suites
 
-The result counts in this table are the original author's historical results. The current stdlib suite passes **92 tests**, including the existing 33 language/parser tests, mocked platforms/provider contracts, a mocked Qt adapter, and real disposable Linux processes. Real Qt, FreeCAD and live-provider suites cannot run here because their runtimes are unavailable. The [current verification report](docs/platform-development.md#verification-evidence) separates mocked tests, actual process tests and unverified application behavior.
+The result counts in this table are the original author's historical results. The current stdlib suite includes language/parser tests, mocked platforms and Docker/Flatpak contracts, a mocked Qt adapter, and real disposable Linux processes/container supervisors. Real Qt, FreeCAD, Docker and live-provider integration cannot run here because their runtimes are unavailable. The [current verification report](docs/docker-development.md) separates mocked tests, actual helper-process tests and unverified application behavior.
 
 | Suite | What it covers | Result |
 |---|---|---|
@@ -180,12 +186,15 @@ Keep backups of important files; the addon makes one before every change.
 
 Optional **Flatpak host execution runs commands with your host account's permissions**, including access to host files, network and provider credentials. It requires explicit addon consent plus OS permission; no sandbox restrictions are bypassed silently. Read [Flatpak setup and security](docs/platform-support.md#flatpak-choose-the-execution-environment-explicitly) before changing any permissions. MCP stays on loopback by default. Diagnostic reports redact secrets and exclude credential files and full environments.
 
+Docker daemon access can confer host administrator privileges. Share only a dedicated workspace and the provider profiles you choose; no Docker socket is needed inside the container. Read-only Codex sandboxing remains enabled. See [Docker security and cancellation behavior](docs/docker-codex.md#files-working-directories-and-cancellation).
+
 ## Troubleshooting
 
 - **The panel doesn't appear at startup.** Check `<FreeCAD user data>/chatcad_startup.log`. Note that with a `package.xml`, FreeCAD 1.x only runs `InitGui.py` for content declared as `<workbench>` (this addon does that, without creating a workbench).
 - **A CLI agent "writes" tool calls as text, or says the FreeCAD tools are unavailable.** Open System diagnostics, test uvx and MCP connectivity, and verify that the MCP addon runs in the current FreeCAD profile. External processes receive a sanitized child environment; FreeCAD's runtime environment stays intact. A ping alone does not test full provider/MCP communication.
 - **uvx reports missing cached packages/Python or the MCP server cannot start.** Generated commands are offline. Run `uvx --python ">=3.12" freecad-mcp --help` manually in the same environment as the provider to prepare dependencies, then try again.
 - **A tool works in a terminal but is missing in FreeCAD.** Use the executable path override and Test button in System diagnostics. Choose the correct local/Flatpak host scope. See the [platform troubleshooting guide](docs/platform-support.md#diagnostics-and-troubleshooting) for permission and library errors.
+- **Docker Codex cannot connect.** Use its Test connection report to distinguish Docker/socket permission errors, absent/stopped containers, missing container dependencies/login, shared-mount problems and FreeCAD XML-RPC failures. Do not install host Codex/uvx to fix container-side failures. See [Docker troubleshooting](docs/docker-codex.md#sandbox-troubleshooting).
 - **Remote Ollama answers `403`.** Use the server's IP address instead of a host name (see [Local models](#local-models)).
 - **Remote Ollama times out although it's running.** Windows may have created *Block* firewall rules for `ollama.exe` (when its network prompt was dismissed). Prefer `tailscale serve` as above, which needs no firewall rule.
 - **FreeCAD started from a packaged app sees a different profile.** Use `FreeCAD.getUserAppDataDir()` in the actual FreeCAD session to find its `Mod` directory. Sandboxed, portable and versioned installations can use different directories from an ordinary terminal.

@@ -1,4 +1,4 @@
-/* Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu. */
+/* Modified 2026-11-30: readable settings pages/popups; English-first translation; original project by Vittuu. */
 /* Chat CAD theme. @name tokens are replaced by chatcad_theme.load_qss().
    Applied to QDockWidget "ChatCAD" (title bar + panel + menus + tooltips)
    and again to SketchDialog / ImageViewer (children of the main window).
@@ -274,38 +274,60 @@ QPushButton#ccSecondary:hover { background: @hover; border-color: @border3; }
 QPushButton#ccPrimary:focus, QPushButton#ccSecondary:focus { border: 2px solid @focus; }
 
 /* ---------- form dialogs (local AI, drawing text) ------------------------- */
-QDialog#ccSettings, QInputDialog { background: @bg; color: @text; font-size: 13px; }
-QDialog#ccSettings QLabel, QInputDialog QLabel { color: @text2; font-size: 12px; }
-/* (same ID + more types would win: repeat the dialog scope in the rules below) */
-QDialog#ccSettings QLabel#ccDlgTitle { color: @text; font-size: 15px; font-weight: 600; }
-QDialog#ccSettings QLabel#ccHint     { color: @text3; font-size: 12px; }
-QDialog#ccSettings QLabel#ccSection  { color: @text3; font-size: 10px; font-weight: 700; padding-top: 2px; }
+/* Pages get the same scope: scroll areas/tab widgets may reparent their content. */
+*[chatcadSettings="true"] QTabWidget::pane {
+    background: @bg; border: 1px solid @border2; border-radius: 6px;
+}
+*[chatcadSettings="true"] QTabBar::tab {
+    background: @raised; color: @text2; border: 1px solid @border2;
+    padding: 7px 12px; min-height: 20px;
+}
+*[chatcadSettings="true"] QTabBar::tab:selected { background: @surface; color: @text; }
+*[chatcadSettings="true"] QTabBar::tab:hover { color: @text; background: @hover; }
+*[chatcadSettings="true"] QScrollArea,
+*[chatcadSettings="true"] QScrollArea > QWidget > QWidget {
+    background: @bg; color: @text; border: none;
+}
+*[chatcadSettings="true"] QGroupBox {
+    background: @bg; color: @text; border: 1px solid @border2;
+    border-radius: 6px; margin-top: 12px; padding: 12px 8px 8px;
+}
+*[chatcadSettings="true"] QGroupBox::title { color: @text; subcontrol-origin: margin; left: 8px; }
+*[chatcadSettings="true"], QInputDialog { background: @bg; color: @text; font-size: 13px; }
+*[chatcadSettings="true"] QLabel, QInputDialog QLabel { color: @text2; font-size: 12px; }
+/* Repeat the settings scope for semantic text roles to win over generic labels. */
+*[chatcadSettings="true"] QLabel#ccDlgTitle { color: @text; font-size: 15px; font-weight: 600; }
+*[chatcadSettings="true"] QLabel#ccHint     { color: @text3; font-size: 12px; }
+*[chatcadSettings="true"] QLabel#ccSection  { color: @text3; font-size: 10px; font-weight: 700; padding-top: 2px; }
 QFrame#ccHair { background: @border; border: none; min-height: 1px; max-height: 1px; }
-QDialog#ccSettings QLabel#ccTestOut { color: @text3; font-size: 12px; }
-QDialog#ccSettings QLabel#ccTestOut[state="ok"]    { color: @text2; }
-QDialog#ccSettings QLabel#ccTestOut[state="error"] { color: @danger_text; }
-QDialog#ccSettings QLineEdit, QDialog#ccSettings QComboBox, QDialog#ccSettings QSpinBox,
+*[chatcadSettings="true"] QLabel#ccTestOut { color: @text3; font-size: 12px; }
+*[chatcadSettings="true"] QLabel#ccTestOut[state="ok"]    { color: @text2; }
+*[chatcadSettings="true"] QLabel#ccTestOut[state="error"] { color: @danger_text; }
+*[chatcadSettings="true"] QLineEdit, *[chatcadSettings="true"] QComboBox, *[chatcadSettings="true"] QSpinBox,
 QInputDialog QLineEdit {
     background: @surface; color: @text; border: 1px solid @border2; border-radius: 6px;
     min-height: 26px; padding: 0 8px; font-size: 12px;
     selection-background-color: @selection; selection-color: @text;
 }
-QDialog#ccSettings QLineEdit:hover, QDialog#ccSettings QComboBox:hover, QDialog#ccSettings QSpinBox:hover,
+*[chatcadSettings="true"] QLineEdit:hover, *[chatcadSettings="true"] QComboBox:hover, *[chatcadSettings="true"] QSpinBox:hover,
 QInputDialog QLineEdit:hover { border-color: @border3; }
-QDialog#ccSettings QLineEdit:focus, QDialog#ccSettings QComboBox:focus, QDialog#ccSettings QSpinBox:focus,
+*[chatcadSettings="true"] QLineEdit:focus, *[chatcadSettings="true"] QComboBox:focus, *[chatcadSettings="true"] QSpinBox:focus,
 QInputDialog QLineEdit:focus { border-color: @focus; }
-QDialog#ccSettings QLineEdit:disabled, QDialog#ccSettings QComboBox:disabled { color: @text4; background: @bg; }
-QDialog#ccSettings QComboBox { padding-right: 24px; }
-QDialog#ccSettings QComboBox::drop-down { border: none; width: 22px; background: transparent; }
+*[chatcadSettings="true"] QLineEdit:disabled, *[chatcadSettings="true"] QComboBox:disabled { color: @text4; background: @bg; }
+*[chatcadSettings="true"] QComboBox { padding-right: 24px; }
+*[chatcadSettings="true"] QComboBox QLineEdit {
+    background: transparent; color: @text; border: none; padding: 0; min-height: 0;
+}
+*[chatcadSettings="true"] QComboBox::drop-down { border: none; width: 22px; background: @raised; }
 /* Combo (chatcad_settings) paints the arrow; FreeCAD's stylesheet must not add another */
-QDialog#ccSettings QComboBox::down-arrow { image: none; border: none; width: 0; height: 0; }
-QDialog#ccSettings QComboBox QAbstractItemView {
+*[chatcadSettings="true"] QComboBox[ccPaintedArrow="true"]::down-arrow { image: none; border: none; width: 0; height: 0; }
+*[chatcadSettings="true"] QComboBox QAbstractItemView {
     background: @raised; color: @text; border: 1px solid @border2; outline: none; padding: 4px;
     selection-background-color: @hover; selection-color: @text;
 }
-QDialog#ccSettings QSpinBox { padding-right: 20px; }
-QDialog#ccSettings QCheckBox { color: @text; font-size: 12px; spacing: 8px; }
-QDialog#ccSettings QCheckBox:disabled { color: @text4; }
+*[chatcadSettings="true"] QSpinBox { padding-right: 20px; }
+*[chatcadSettings="true"] QCheckBox { color: @text; font-size: 12px; spacing: 8px; }
+*[chatcadSettings="true"] QCheckBox:disabled { color: @text4; }
 QInputDialog QPushButton {
     background: transparent; color: @text; border: 1px solid @border2; border-radius: 8px;
     min-height: 30px; max-height: 30px; padding: 0 14px; font-size: 13px;

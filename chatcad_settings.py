@@ -1,4 +1,6 @@
 # Modified 2026-11-30: system diagnostics tab; English-first translation; original project by Vittuu.
+# Modified 2026-11-30: expose the appropriate settings tab for CLI execution environments.
+# Modified 2026-11-30: readable settings controls/popups and compact form layout.
 """Settings dialog for local AI, executable paths and system diagnostics."""
 
 try:
@@ -22,6 +24,10 @@ KEEP = [("30 minutes (faster subsequent responses)", "30m"), ("5 minutes", "5m")
 
 class Combo(QtWidgets.QComboBox):
     """QComboBox with a painted arrow (QSS hides ::down-arrow; without FreeCAD's stylesheet there would be no arrow)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setProperty('ccPaintedArrow', True)
 
     def paintEvent(self, e):
         super().paintEvent(e)
@@ -57,6 +63,7 @@ def _hair():
 def _form():
     form = QtWidgets.QFormLayout()
     form.setLabelAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+    form.setFormAlignment(QtCore.Qt.AlignTop)
     form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
     form.setHorizontalSpacing(14)
     form.setVerticalSpacing(8)
@@ -224,7 +231,9 @@ class LocalSettingsDialog(QtWidgets.QDialog):
             lay.addLayout(form)
         lay.addSpacing(6)
         lay.addWidget(_hair())
+        lay.addStretch(1)
         tabs = QtWidgets.QTabWidget()
+        self.tabs = tabs
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
@@ -245,6 +254,9 @@ class LocalSettingsDialog(QtWidgets.QDialog):
         self._catalog = None
         self._fill_vision(cfg)
         self._backend_changed(initial=True)
+        TH.style_settings(self)
+        TH.style_settings(settings_page)
+        TH.style_settings(self.diagnostics)
         # Initially focus the dialog (focus rings appear only when navigating with Tab).
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
 

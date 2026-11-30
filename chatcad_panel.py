@@ -1,4 +1,5 @@
 # Modified 2026-11-30: shared platform execution and diagnostics entry point; English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: Codex execution settings and container login guidance.
 """Chat CAD side panel (docked on the left in FreeCAD).
 
 Visual components live in chatcad_widgets, colors in chatcad_theme (tokens) + chatcad.qss,
@@ -1057,6 +1058,9 @@ class ChatPanel(QtWidgets.QWidget):
         else:
             from chatcad_settings import LocalSettingsDialog
             dlg = LocalSettingsDialog(prov, Gui.getMainWindow())
+        dlg.diagnostics.set_provider(self.runner.prov.key)
+        if not _is_local(self.runner.prov) and hasattr(dlg, 'tabs'):
+            dlg.tabs.setCurrentIndex(1)
         try:
             accepted = dlg.exec() == QtWidgets.QDialog.Accepted
         finally:
@@ -1083,6 +1087,14 @@ class ChatPanel(QtWidgets.QWidget):
             self.banner.show_message("info", "Starting Ollama…",
                                      "I will check again in a few seconds."
                                      + (" Nothing leaves this computer." if _local_host(prov) is None else ""))
+            return
+        manual = Platform.service().execution(prov.key).manual_login()
+        if manual:
+            import shlex
+            QtWidgets.QMessageBox.information(self, 'Codex Docker login',
+                'Run this command in a host terminal, then click Check again:\n\n' + shlex.join(manual) +
+                '\n\nAuthentication stays in the container-mounted Codex profile. '
+                'Device login may need to be enabled for your account. See docs/docker-codex.md.')
             return
         cmd = prov.login_cmd()
         if not (cmd and cmd[0]):

@@ -1,4 +1,5 @@
 # Created 2026-11-30: cross-platform runtime support. Original Chat CAD by Vittuu; LGPL-2.1.
+# Modified 2026-11-30: execution environments and invocation lifecycle hooks.
 """Platform, paths, executable discovery and owned processes, without Qt dependencies.
 
 Blocking methods belong in workers. Discovery is separate from validation so menus never
@@ -15,6 +16,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -26,7 +28,8 @@ from xml.etree import ElementTree
 PREFS = "User parameter:Plugins/ChatCAD/Platform"
 TOOLS = {"claude": ("claude",), "codex": ("codex",), "agy": ("agy",),
          "gemini": ("gemini",), "uv": ("uv",), "uvx": ("uvx",),
-         "ollama": ("ollama",), "node": ("node",), "freecadcmd": ("FreeCADCmd", "freecadcmd")}
+         "ollama": ("ollama",), "node": ("node",), "freecadcmd": ("FreeCADCmd", "freecadcmd"),
+         "docker": ("docker",)}
 NPM_ENTRIES = {"codex": "@openai/codex/bin/codex.js",
                "claude": "@anthropic-ai/claude-code/cli.js",
                "gemini": "@google/gemini-cli/dist/index.js"}
@@ -149,12 +152,15 @@ def detect_runtime(freecad=None, env=None, system=None, machine=None, exists=Non
 
 
 def load_preferences(freecad=None):
+    from chatcad_execution import DEFAULTS, PARAMETERS
     values = {"allow_host": False, "overrides": {}, "scopes": {}, "request_timeout": 1800}
+    values['codex_execution'] = dict(DEFAULTS)
     if freecad is None:
         return values
     group = freecad.ParamGet(PREFS)
     values["allow_host"] = group.GetBool("AllowHostExecution", False)
     values["request_timeout"] = max(30, group.GetInt("RequestTimeout", 1800))
+    values['codex_execution'] = {key: group.GetString(parameter, DEFAULTS[key]) for key, parameter in PARAMETERS.items()}
     for tool in TOOLS:
         values["overrides"][tool] = group.GetString("Executable_" + tool, "")
         values["scopes"][tool] = group.GetString("Scope_" + tool, "auto")
@@ -162,9 +168,13 @@ def load_preferences(freecad=None):
 
 
 def save_preferences(freecad, values):
+    from chatcad_execution import PARAMETERS
     group = freecad.ParamGet(PREFS)
     group.SetBool("AllowHostExecution", bool(values.get("allow_host")))
     group.SetInt("RequestTimeout", max(30, int(values.get("request_timeout", 1800))))
+    for key, value in values.get('codex_execution', {}).items():
+        if key in PARAMETERS:
+            group.SetString(PARAMETERS[key], str(value).strip())
     for tool, value in values.get("overrides", {}).items():
         if tool in TOOLS:
             group.SetString("Executable_" + tool, str(value).strip())
@@ -281,6 +291,7 @@ class Command:
     marker: str = ""
     console: bool = False
     cleanup_prefix: tuple = ()
+    lifecycle: object = None
 
 
 @dataclass
@@ -389,6 +400,17 @@ class OwnedProcess:
                             pipe.close()
                     raise
             self.service._register(self)
+            if self.command.lifecycle:
+                try:
+                    self.command.lifecycle.started()
+                except Exception:
+                    self._signal_tree(force=True)
+                    self.proc.wait(timeout=3)
+                    self.service._unregister(self)
+                    for pipe in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+                        if pipe:
+                            pipe.close()
+                    raise
             for index, pipe in enumerate((self.proc.stdout, self.proc.stderr)):
                 if pipe is None:
                     continue
@@ -454,6 +476,8 @@ class OwnedProcess:
                     pass
 
     def _signal_tree(self, force=False):
+        if self.command.lifecycle:
+            self.command.lifecycle.terminate(force)
         if self.command.host and self.host_pid and self.host_pid > 1:
             self.service.signal_host_group(self.host_pid, force, self.command.cleanup_prefix)
         if self.proc:
@@ -509,6 +533,8 @@ class OwnedProcess:
             if self.job:
                 self.job.close()
             self.service._unregister(self)
+            if self.command.lifecycle:
+                self.command.lifecycle.close()
 
 
 class RuntimeService:
@@ -517,6 +543,11 @@ class RuntimeService:
         self.preferences = preferences or {"allow_host": False, "overrides": {}, "scopes": {}}
         self.env = dict(os.environ if env is None else env)
         self._resolved, self.versions, self.errors = {}, {}, {}
+        self._environments = {}
+        rpc_module = sys.modules.get('rpc_server.rpc_server')
+        listener = getattr(rpc_module, 'rpc_server_instance', None)
+        address = getattr(listener, 'server_address', ('127.0.0.1', 9875))
+        self.rpc_port = address[1] if isinstance(address, tuple) and len(address) > 1 else 9875
         self._host_env = None
         self.host_status = "Not tested (host execution disabled)." if not self.preferences.get("allow_host") else "Not tested."
         self._owned = set()
@@ -545,6 +576,8 @@ class RuntimeService:
         # Used on application shutdown, never during a running GUI request.
         for proc in processes:
             proc._signal_tree(force=True)
+            if proc.command.lifecycle:
+                proc.command.lifecycle.close()
         for path in list(self._runtime_files):
             try:
                 Path(path).unlink(missing_ok=True)
@@ -553,6 +586,7 @@ class RuntimeService:
             self._runtime_files.discard(path)
 
     def invalidate(self):
+        self._environments.clear()
         self._resolved.clear()
         self.versions.clear()
         self.errors.clear()
@@ -611,7 +645,7 @@ class RuntimeService:
         self._secrets += [v for k, v in raw.items() if _SECRET.search(k) and v]
         self._host_env = {k: v for k, v in raw.items() if k in ("HOME", "PATH", "XDG_CONFIG_HOME",
                          "XDG_DATA_HOME", "XDG_CACHE_HOME", "NVM_DIR", "NVM_BIN", "FNM_DIR",
-                         "FNM_MULTISHELL_PATH", "VOLTA_HOME", "NPM_CONFIG_PREFIX")}
+                         "FNM_MULTISHELL_PATH", "VOLTA_HOME", "NPM_CONFIG_PREFIX", "DOCKER_HOST")}
         self.host_status = "Permitted (explicit addon consent and OS permission both present)."
         self._resolved.clear()
         return self._host_env
@@ -818,6 +852,9 @@ class RuntimeService:
             pass
 
     def mcp_command(self, provider_tool="claude"):
+        execution = self.execution(provider_tool)
+        if execution.kind != 'native':
+            return execution.mcp_command()
         provider = self.discover(provider_tool)
         scope = provider.scope if provider else "local"
         if scope == "host":
@@ -840,6 +877,38 @@ class RuntimeService:
         # The MCP subprocess is owned by the CLI's group/job. Do not start a second supervisor.
         command = Command(windows_invocation(uvx, args) if self.info.os == "Windows" else [uvx.path, *args], {})
         return command.argv[0], command.argv[1:]
+
+    def execution(self, tool):
+        """Cache execution state/catalogs independently of provider protocol state."""
+        if tool not in self._environments:
+            from chatcad_execution import environment
+            self._environments[tool] = environment(self, tool)
+        return self._environments[tool]
+
+    def run_cleanup(self, command, timeout=3):
+        """Bounded cleanup using a previously authorized command, even during shutdown.
+
+        Only invocation owners use this path. It cannot discover tools or grant permission.
+        """
+        try:
+            with subprocess.Popen(command.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, cwd=command.cwd, env=command.env, start_new_session=True) as proc:
+                try:
+                    out, err = proc.communicate(timeout=timeout)
+                    return Result(proc.returncode, out.decode('utf-8', 'replace'), err.decode('utf-8', 'replace'))
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        proc.communicate(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        proc.stdout.close()
+                        proc.stderr.close()
+                    return Result(-1, error='Container cleanup timed out.', timed_out=True)
+        except OSError as exc:
+            return Result(-1, error=self.redact(str(exc)))
 
     def write_mcp_config(self, provider_tool="claude"):
         cmd, args = self.mcp_command(provider_tool)
@@ -944,6 +1013,18 @@ class RuntimeService:
                 report["host_issue"] = str(e)
         for tool in (tools if tools is not None else TOOLS):
             try:
+                codex_execution = self.execution('codex')
+                if tool == 'docker' and codex_execution.kind == 'docker':
+                    exe = codex_execution.docker_executable() if probe else codex_execution._docker
+                    report['executables'][tool] = {'path': exe.path if exe else self.preferences.get('overrides', {}).get('docker') or 'Automatic discovery (not tested)',
+                        'scope': 'host' if self.info.sandbox == 'flatpak' else 'local',
+                        'version': self.versions.get(('docker', exe.scope, exe.path), 'not tested') if exe else 'not tested'}
+                    continue
+                execution = self.execution(tool)
+                if execution.kind != 'native':
+                    report['executables'][tool] = {'path': execution.candidate().path, 'scope': execution.kind}
+                    report['docker'] = execution.connection_test() if probe else {'status': 'Not tested. Use Test connection.'}
+                    continue
                 exe = self.resolve_for_execution(tool) if probe else self.discover(tool)
                 report["executables"][tool] = {"path": exe.path, "scope": exe.scope,
                     "version": self.versions.get((tool, exe.scope, exe.path), "not tested")} if exe else {"status": self.errors.get(tool, "not found")}
@@ -955,6 +1036,7 @@ class RuntimeService:
                     report["executables"][tool].update(path=candidate.path, scope=candidate.scope)
         report["host_execution"] = self.host_status
         report["catalog_issues"] = {k: v for k, v in self.errors.items() if k.endswith("_models")}
+        report['execution_issues'] = {k: v for k, v in self.errors.items() if k.startswith('docker_')}
         report["mcp"] = "Not tested. Use Test MCP connectivity (loopback XML-RPC ping)."
         if self.info.sandbox == "snap" and self.info.confinement not in ("classic", "devmode"):
             report["permission_issue"] = "Strict/unknown Snap confinement: host CLI execution is not supported. Try local HTTP AI; network access still depends on Snap interfaces."

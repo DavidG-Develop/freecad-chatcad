@@ -2,6 +2,8 @@
 
 Created 2026-11-30. Original Chat CAD by Vittuu; LGPL-2.1. See the [development and verification report](platform-development.md) for the audit, file inventory and test evidence.
 
+Modified 2026-11-30: Codex also supports a separate Docker execution environment on Linux. See the [Docker setup/security guide](docker-codex.md) and [current verification report](docker-development.md). The native/distribution statuses below are unchanged; Docker and actual FreeCAD runtime integration remain unverified.
+
 Chat CAD targets **FreeCAD 1.1.4 and newer compatible versions**. It adds no Python dependencies. Providers, uv/uvx and the separate FreeCAD MCP addon remain external requirements. The addon never installs software, edits provider credentials or grants operating system permissions automatically.
 
 ## Compatibility matrix

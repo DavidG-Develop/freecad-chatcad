@@ -1,4 +1,5 @@
 # Created 2026-11-30: mocked Qt lifecycle tests. Original Chat CAD by Vittuu; LGPL-2.1.
+# Modified 2026-11-30: execution preparation failure and simulated Docker runner workflows.
 """Test the real adapter with a small queued-signal stand-in, not a Qt/FreeCAD runtime test."""
 import importlib.util
 from pathlib import Path
@@ -123,6 +124,16 @@ class AdapterTests(unittest.TestCase):
             self.assertTrue(self.pump(lambda: failures))
             self.assertIn("ownership denied", refused.errorString())
 
+    def test_preparation_failure_reports_error_without_a_started_process(self):
+        proc = self.adapter.ManagedProcess()
+        errors = []
+        proc.errorOccurred.connect(errors.append)
+        with patch.object(proc.execution, 'prepare', side_effect=P.PlatformError('Docker permission denied')):
+            proc.start('codex', ['login', 'status'])
+            self.assertTrue(self.pump(lambda: errors))
+        self.assertIn('Docker permission denied', proc.errorString())
+        self.assertEqual(proc.state(), self.core.QProcess.NotRunning)
+
     def test_large_input_never_blocks_caller_when_child_does_not_read(self):
         proc = self.adapter.ManagedProcess()
         done = []
@@ -200,6 +211,63 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(result, [(True, "")])
         self.pump(lambda: not self.svc._owned)
         self.assertEqual(result, [(True, "")])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux helper simulation; not actual Docker/Qt')
+    def test_docker_runner_streams_tools_images_plan_and_resumes_same_provider(self):
+        import json
+        root = Path(self.temp.name)
+        shared = root / 'shared ü, files'
+        shared.mkdir()
+        fake = root / 'codex'
+        record = root / 'invocations.jsonl'
+        script = ("import json,sys,pathlib\n"
+            "prompt=sys.stdin.read()\n"
+            "with pathlib.Path(" + repr(str(record)) + ").open('a') as f: f.write(json.dumps({'args':sys.argv[1:],'prompt':prompt})+'\\n')\n"
+            "for event in [{'type':'thread.started','thread_id':'thread-1'},"
+            "{'type':'item.started','item':{'id':'t1','type':'mcp_tool_call','tool':'get_document_info','arguments':{}}},"
+            "{'type':'item.completed','item':{'id':'t1','type':'mcp_tool_call','result':{'content':[{'type':'text','text':'document'}]}}},"
+            "{'type':'item.completed','item':{'type':'agent_message','text':'Done'}}, {'type':'turn.completed'}]: print(json.dumps(event),flush=True)\n")
+        fake.write_text('#!' + sys.executable + '\n' + script)
+        fake.chmod(0o755)
+        self.svc.preferences['codex_execution'] = {'environment':'docker', 'codex':str(fake), 'shared_workspace':str(shared)}
+        self.svc.invalidate()
+        env = self.svc.execution('codex')
+        env.container_id = 'a' * 64
+        def mapped(path): return str(shared) + path[len('/workspace'):] if path.startswith('/workspace') else path
+        def transport(args, cancelled=None, supervise=True):
+            index, cwd = 1, None
+            while args[index].startswith('-'):
+                option = args[index]
+                index += 1
+                if option == '--workdir': cwd, index = mapped(args[index]), index + 1
+            rest = list(args[index + 2:])  # Skip pinned container ID and python3.
+            if len(rest) > 5 and rest[2] == 'run':
+                rest[4] = mapped(rest[4])
+                rest[5] = json.dumps([(name, mapped(source)) for name, source in json.loads(rest[5])])
+            return self.svc.command(P.Executable(sys.executable), rest, cwd=cwd)
+        backend = self.backend()
+        runner = backend.ClaudeRunner()
+        runner.set_provider(backend.CodexProvider())
+        events, tools, text = [], [], []
+        runner.idle.connect(lambda: events.append('idle'))
+        runner.toolStarted.connect(lambda *args: tools.append(args))
+        runner.textDelta.connect(text.append)
+        image = root / 'outside, screenshot ü.png'
+        image.write_bytes(b'image')
+        with patch.object(env, 'prepare', return_value=env.candidate()), patch.object(env, 'docker_command', side_effect=transport):
+            runner.send('make a box', model='chosen-model', plan=True, cwd='/outside/document', images=[str(image)])
+            self.assertTrue(self.pump(lambda: len(events) == 1, timeout=10))
+            self.assertEqual(runner.session_id, 'thread-1')
+            runner.send('continue')
+            self.assertTrue(self.pump(lambda: len(events) == 2, timeout=10))
+        records = [json.loads(line) for line in record.read_text().splitlines()]
+        self.assertTrue(records[0]['prompt'].startswith('[Plan mode]'))
+        self.assertEqual(records[0]['args'][records[0]['args'].index('-C') + 1], '/workspace')
+        self.assertEqual(records[1]['args'][:2], ['exec', 'resume'])
+        self.assertEqual(records[1]['args'][-2:], ['thread-1', '-'])
+        self.assertTrue(tools)
+        self.assertEqual(text, ['Done', 'Done'])
+        self.assertFalse(any((shared / '.chatcad').iterdir()))
 
 
 if __name__ == "__main__":
