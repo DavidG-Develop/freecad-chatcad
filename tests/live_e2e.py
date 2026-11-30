@@ -1,8 +1,9 @@
-"""Ponta a ponta: Ollama de verdade + ferramentas de verdade + laço Qt, no freecadcmd (sem janela).
-  set FREECAD_USER_HOME=<pasta temporária>  &  set CHATCAD_TESTS=<repo>/tests
-  set CHATCAD_MODEL=qwen3:8b  &  set CHATCAD_PROMPT=...
-  freecadcmd -c "exec(open(r'<repo>/tests/live_e2e.py', encoding='utf-8').read())"
-Lento de propósito (CPU): 3-10 min. Gera tests/live_result_<modelo>.txt para o README."""
+# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+"""End-to-end: real Ollama + real tools + Qt loop, in freecadcmd (without a window).
+  Set FREECAD_USER_HOME=<temporary folder> and CHATCAD_TESTS=<repo>/tests.
+  Set CHATCAD_MODEL=qwen3:8b and optionally CHATCAD_PROMPT=...
+  freecadcmd -c "exec(open(r\'<repo>/tests/live_e2e.py\', encoding=\'utf-8\').read())"
+Deliberately slow on CPU: 3-10 min. Writes tests/live_result_<model>.txt for the README."""
 import json
 import os
 import sys
@@ -20,7 +21,7 @@ import chatcad_local as LC  # noqa: E402
 
 MODEL = os.environ.get("CHATCAD_MODEL", "qwen3:8b")
 PROMPT = os.environ.get("CHATCAD_PROMPT",
-                        "Crie um cilindro de 40 mm de diâmetro e 15 mm de altura com um furo central de 10 mm.")
+                        "Create a cylinder 40 mm in diameter and 15 mm high with a central 10 mm hole.")
 OUT = os.path.join(HERE, f"live_result_{MODEL.replace(':', '_')}.txt")
 app = QtCore.QCoreApplication.instance() or QtCore.QCoreApplication([])
 lines = []
@@ -63,23 +64,23 @@ try:
     t0 = time.monotonic()
     agent.send(PROMPT, model=MODEL)
     pump(lambda: any(e[0] in ("finished", "failed") for e in events), 1500)
-    log(f"turno: {time.monotonic() - t0:.0f}s, passos: {agent._steps}")
+    log(f"turn: {time.monotonic() - t0:.0f}s, steps: {agent._steps}")
     for step, info in agent.stats:
-        log(f"  passo {step}: prompt {info['prompt_tokens']} tok (cache {info['cached_tokens']}) "
-            f"{info.get('prompt_s', 0):.0f}s, saída {info['output_tokens']} tok {info.get('output_s', 0):.0f}s, "
+        log(f"  step {step}: prompt {info['prompt_tokens']} tok (cache {info['cached_tokens']}) "
+            f"{info.get('prompt_s', 0):.0f}s, output {info['output_tokens']} tok {info.get('output_s', 0):.0f}s, "
             f"load {info.get('load_s', 0):.0f}s")
     text = "".join(e[1] for e in events if e[0] == "text")
     for e in events:
         if e[0] != "text":
             log("  ", e)
-    log("resposta:", text)
+    log("answer:", text)
     for m in agent.messages:
         if m["role"] == "tool":
             log("tool result:", m["content"][:700].replace("\n", " | "))
     finals = T.FreeCADTools().final_parts(doc)
-    log("peças finais:", [(o.Name, o.Shape.isValid(), len(o.Shape.Solids),
+    log("final parts:", [(o.Name, o.Shape.isValid(), len(o.Shape.Solids),
                            round(o.Shape.BoundBox.XLength, 2), round(o.Shape.Volume)) for o in finals])
-    log("parâmetros:", T.FreeCADTools().params_text(doc))
+    log("parameters:", T.FreeCADTools().params_text(doc))
     log("undo:", doc.UndoNames)
 except Exception:
     log(traceback.format_exc())

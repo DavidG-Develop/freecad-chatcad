@@ -1,10 +1,12 @@
 # Chat CAD for FreeCAD
 
+Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+
 An AI agent side panel for [FreeCAD](https://www.freecad.org/). Describe a part, point at a face, or scribble on the 3D view, and an agent models it for you as a **parametric** FreeCAD document you can keep tweaking by hand.
 
 Pick the agent you like: **Claude Code**, **OpenAI Codex**, **Google Antigravity**, or a **local model** through [Ollama](https://ollama.com) (or any OpenAI-compatible server such as LM Studio), on your own computer or on another PC of yours with a GPU.
 
-> **Status: alpha.** Tested on Windows 11 with FreeCAD 1.1.4. Linux and macOS should work but are untested. The interface is in Brazilian Portuguese (translations welcome).
+> **Status: alpha.** This fork targets Ubuntu 24.04 with FreeCAD 1.1.4. The interface, documentation and agent instructions are English-first. The original author tested on Windows 11 with FreeCAD 1.1.4; runtime validation of this English-first version on Ubuntu is still pending. See the [translation and verification report](docs/english-first.md).
 
 > [!WARNING]
 > **Local AI is not there yet.** The local provider works and is fully integrated, but in our tests local models (qwen3:8b, qwen3.5:9b, qwen3.8:27b, on a laptop CPU and on a desktop GPU) only handled simple parts; **every real multi-feature part failed**, even when asked one feature at a time. For real work, use Codex, Claude Code or Antigravity. See [Tests](#tests) for the numbers and photos.
@@ -40,7 +42,7 @@ FreeCAD ── Chat CAD ───┤                                            
 ```
 
 - **CLI providers** run the agent CLI headless, stream its JSON events into the chat, and give it exactly one MCP server: [freecad-mcp](https://github.com/neka-nat/freecad-mcp), which drives the running FreeCAD.
-- **Local provider** runs its own agent loop inside FreeCAD (no CLI, no MCP): a small, fixed tool set (`run_python`, `get_document`, `set_parameter`, `view_screenshot`), short Portuguese prompts tuned for 4–30B models, helpers such as `param()`, `liga()`, `arestas()` and `arredonda()`, error hints in Portuguese, and guards against the classic small-model failures (tool calls written as text, code shown instead of run, promising an action and stopping, answers cut by the length limit, the same failing call repeated).
+- **Local provider** runs its own agent loop inside FreeCAD (no CLI, no MCP): a small, fixed tool set (`run_python`, `get_document`, `set_parameter`, `view_screenshot`), short English prompts for 4–30B models (translated from the original tuned prompts), helpers such as `param()`, `liga()`, `arestas()` and `arredonda()`, error hints in English, and guards against the classic small-model failures (tool calls written as text, code shown instead of run, promising an action and stopping, answers cut by the length limit, the same failing call repeated).
 
 ## Requirements
 
@@ -88,9 +90,11 @@ Then, in Chat CAD's settings, set the address to `http://<the GPU machine's Tail
 
 ## Tests
 
+The benchmarks and screenshots below are the original author's historical results, before this translation. Images retain the original Portuguese interface, conversations, document names and engraved text to preserve that evidence; they do not show the current English interface or validate this fork's runtime behavior.
+
 ### 1. The same simple part on every agent
 
-*"Crie uma placa de 60 x 40 x 5 mm com 4 furos de 5 mm nos cantos, a 6 mm das bordas."* Each result was checked numerically: single valid solid, exact volume (11 607.3 mm³), hole centers, parameters.
+*"Create a 60 x 40 x 5 mm plate with four 5 mm holes in the corners, 6 mm from the edges."* Each result was checked numerically: single valid solid, exact volume (11 607.3 mm³), hole centers, parameters.
 
 | Agent | Model | Runs on | Time | Result |
 |---|---|---|---|---|
@@ -140,6 +144,8 @@ Same part, split into 8 short messages in one conversation (basket, back plate, 
 
 ### Automated test suites
 
+The result counts in this table are the original author's results. Current translation checks: **33 pure-Python tests pass**; Qt, FreeCAD and live-provider suites could not run because their runtimes are unavailable. See the [verification report](docs/english-first.md) for the exact scope and remaining checks.
+
 | Suite | What it covers | Result |
 |---|---|---|
 | `tests/test_llm.py` | prompt, stream parsers (Ollama NDJSON, OpenAI SSE), argument repair, tool calls leaked as text, history compaction, thinking modes | 31 / 31 |
@@ -173,6 +179,8 @@ Keep backups of important files; the addon makes one before every change.
 
 ## Credits
 
+Original Chat CAD project by [Vittuu](https://github.com/Vittuu/freecad-chatcad). Original attribution and the LGPL-2.1 license are retained.
+
 - [freecad-mcp](https://github.com/neka-nat/freecad-mcp) by neka-nat: the FreeCAD MCP server the CLI providers use.
 - UI inspired by the agent sidebar of [OpenChatCut](https://github.com/0xsline/OpenChatCut).
 
@@ -182,19 +190,19 @@ Keep backups of important files; the addon makes one before every change.
 
 ---
 
-## 🇧🇷 Em português
+## Quick start
 
-**Chat CAD** é um painel de agente de IA dentro do FreeCAD. Você descreve a peça, clica numa face ou rabisca na vista 3D, e o agente modela para você, sempre de forma **paramétrica** (as medidas ficam na planilha `Parametros`; ajuste e aperte `Ctrl+R`).
+**Chat CAD** is an AI agent panel inside FreeCAD. Describe a part, click a face or draw on the 3D view, and the agent models it **parametrically** (dimensions live in the `Parametros` spreadsheet; adjust them and press `Ctrl+R`).
 
-**Agentes:** Claude Code, Codex e Antigravity (usam o login que você já tem) ou **IA local** pelo Ollama, no seu computador ou em outro PC seu com placa de vídeo (via Tailscale, veja *Local models*).
+**Agents:** Claude Code, Codex and Antigravity (using your existing login), or **local AI** through Ollama on your computer or another computer of yours with a GPU (via Tailscale; see *Local models*).
 
-**Para usar:**
-1. Instale o FreeCAD 1.0+ e clone este repositório na pasta `Mod` do FreeCAD; reinicie. O painel abre à esquerda (`Ctrl+Shift+Espaço` mostra e esconde).
-2. **IA na nuvem:** instale o [uv](https://docs.astral.sh/uv/), o complemento do [freecad-mcp](https://github.com/neka-nat/freecad-mcp) (ligue *Auto-Start Server*) e faça login em `claude`, `codex` ou `agy` (o Antigravity precisa dos passos extras de *Requirements*).
-3. **IA local:** instale o [Ollama](https://ollama.com) e um modelo com ferramentas (ex.: `ollama pull qwen3.5:9b`). Na engrenagem do painel você escolhe servidor, modelo de visão, raciocínio e se o modelo sai da memória depois de cada resposta.
+**To get started:**
+1. Install FreeCAD 1.0+ (this fork targets 1.1.4) and clone this repository into FreeCAD's `Mod` folder; restart. The panel opens on the left (`Ctrl+Shift+Space` toggles it).
+2. **Cloud AI:** install [uv](https://docs.astral.sh/uv/) and the [freecad-mcp](https://github.com/neka-nat/freecad-mcp) addon (enable *Auto-Start Server*), then log in to `claude`, `codex` or `agy` (Antigravity requires the extra steps under *Requirements*).
+3. **Local AI:** install [Ollama](https://ollama.com) and a model with tool support (e.g. `ollama pull qwen3.5:9b`). Use the panel's gear button to choose the server, vision model, reasoning mode and whether to unload the model after each response.
 
-> **IA local ainda não rola para peças de verdade.** Ela está integrada e funciona, mas nos nossos testes os modelos locais (qwen3:8b, qwen3.5:9b e qwen3.8:27b, no processador do notebook e na placa de vídeo do desktop) só acertaram peças simples. **Todas as peças reais falharam**, mesmo pedindo uma parte de cada vez. Para trabalho de verdade, use Codex, Claude Code ou Antigravity.
+> **Local AI is not ready for real parts yet.** It is integrated and works, but the original tests of local models (qwen3:8b, qwen3.5:9b and qwen3.8:27b, on a laptop CPU and desktop GPU) succeeded only on simple parts. **Every real part failed**, even when requested one feature at a time. For real work, use Codex, Claude Code or Antigravity.
 
-**O que os testes mostraram** (fotos de cada resultado em *Tests*): o Codex foi o mais rápido e fiel (suporte idêntico ao original em 6 min); o Claude Code também acertou a forma; o Antigravity pareceu certo, mas a conferência numérica achou a placa traseira com só 1 mm de espessura atrás do cesto. Placa de vídeo resolve a velocidade da IA local (10 a 16 vezes mais rápida), não o raciocínio.
+**What the original tests showed** (images of each result under *Tests*): Codex was fastest and most faithful (a holder matching the original in 6 minutes); Claude Code also reproduced the shape; Antigravity looked correct, but numerical checks found the back plate was only 1 mm thick behind the basket. A GPU improves local AI speed (10 to 16 times faster), not reasoning.
 
-Testado no Windows 11 com o FreeCAD 1.1.4. Versão alfa: relatos de bugs e contribuições são bem-vindos!
+Originally tested on Windows 11 with FreeCAD 1.1.4. Alpha version: bug reports and contributions are welcome!

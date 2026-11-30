@@ -1,11 +1,11 @@
-"""Testes offscreen da interface do Chat CAD (tema, ícones, markdown, passos, painel inteiro).
-Não abre o FreeCAD nem fala com o Ollama/CLIs: o FreeCADGui é falso, a verificação de conexão,
-o pré-aquecimento e o envio são trocados por versões de mentira. A pasta de usuário do FreeCAD
-é sempre uma pasta temporária nova.
-Rodar com o Python do FreeCAD (tem PySide6 e o módulo FreeCAD):
-  set QT_QPA_PLATFORM=offscreen
-  "<FreeCAD>/bin/python.exe" -I tests/qt_test_ui.py
-Opcional: CHATCAD_SHOTS=<pasta> salva capturas de tela (README / revisão visual).
+# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+"""Offscreen Chat CAD UI tests (theme, icons, Markdown, steps and the full panel).
+Do not launch FreeCAD or contact Ollama/CLIs: FreeCADGui is fake; connection checking,
+prewarming and sending use fake implementations. The FreeCAD user folder is always
+an isolated temporary folder.
+Run with FreeCAD Python (includes PySide6 and the FreeCAD module):
+  QT_QPA_PLATFORM=offscreen "<FreeCAD Python>" -I tests/qt_test_ui.py
+Optional: CHATCAD_SHOTS=<folder> saves screenshots (README / visual review).
 """
 import json
 import os
@@ -19,12 +19,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, REPO)
 _ext = os.path.normpath(os.path.join(os.path.dirname(sys.executable), "..", "Ext"))
-if os.path.isdir(_ext):                       # shim "PySide" do FreeCAD (o painel importa por ele)
+if os.path.isdir(_ext):                       # FreeCAD "PySide" shim (used by panel imports).
     sys.path.append(_ext)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-if sys.platform == "win32":                   # o "offscreen" não acha as fontes do sistema sozinho
+if sys.platform == "win32":                   # "offscreen" does not find system fonts automatically.
     os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
-_home = tempfile.mkdtemp(prefix="chatcad_ui_")      # nunca a pasta de usuário de verdade
+_home = tempfile.mkdtemp(prefix="chatcad_ui_")      # Never use the real user folder.
 for _k in ("FREECAD_USER_HOME", "FREECAD_USER_DATA", "FREECAD_USER_TEMP"):
     os.environ[_k] = _home
 
@@ -41,7 +41,7 @@ QtCore.qInstallMessageHandler(_qt_msg)
 APP = QtWidgets.QApplication(sys.argv)
 APP.setStyle("Fusion")
 DARK = os.environ.get("CHATCAD_THEME", "dark") != "light"
-if DARK:                                      # paleta escura, como o tema "FreeCAD Dark"
+if DARK:                                      # Dark palette, like the "FreeCAD Dark" theme.
     pal = QtGui.QPalette()
     for role, col in ((QtGui.QPalette.Window, "#2a2a2a"), (QtGui.QPalette.WindowText, "#e0e0e0"),
                       (QtGui.QPalette.Base, "#1e1e1e"), (QtGui.QPalette.Text, "#e0e0e0"),
@@ -52,7 +52,7 @@ if DARK:                                      # paleta escura, como o tema "Free
 import FreeCAD as App  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# FreeCADGui falso
+# Fake FreeCADGui
 # ---------------------------------------------------------------------------
 
 
@@ -109,7 +109,7 @@ def _hook(*exc):
 
 sys.excepthook = _hook
 
-# nada de rede, processos ou modelos carregados ---------------------------------------
+# No network, processes or loaded models
 AUTH = {"ok": True, "msg": ""}
 PREWARM = []
 
@@ -121,7 +121,7 @@ def _fake_auth(self, prov):
 
 B.AuthCheck.run = _fake_auth
 B.ClaudeRunner.prewarm = lambda self, model="": PREWARM.append(model)
-B.AntigravityProvider._models = [("Padrão", ""), ("Gemini 3 Pro", "gemini-3-pro")]
+B.AntigravityProvider._models = [("Default", ""), ("Gemini 3 Pro", "gemini-3-pro")]
 LOCAL = next((p for p in B.PROVIDERS if getattr(p, "in_process", False)), None)
 CATALOG = [
     {"name": "qwen3:8b", "tools": True, "vision": False, "thinking": [False, True], "ctx": 40960,
@@ -154,7 +154,7 @@ def shot(widget, name):
     os.makedirs(SHOTS, exist_ok=True)
     pump(60)
     img = widget.grab().toImage()
-    if img.hasAlphaChannel():                        # menus translúcidos: fundo do painel por trás
+    if img.hasAlphaChannel():                        # Translucent menus: put the panel background behind them.
         bg = QtGui.QImage(img.size(), QtGui.QImage.Format_ARGB32)
         bg.setDevicePixelRatio(img.devicePixelRatio())
         bg.fill(QtGui.QColor(TH.T["bg"]))
@@ -181,7 +181,7 @@ def png_bytes(w=320, h=200, color="#5a6a8a"):
 
 
 # ---------------------------------------------------------------------------
-# tema, ícones, peças
+# Theme, icons, components
 # ---------------------------------------------------------------------------
 
 def test_theme():
@@ -238,15 +238,15 @@ def test_set_prop():
 
 def test_describe_tool():
     ic, title, tip, hint, detail = W.describe_tool("mcp__freecad__execute_code",
-                                                   {"code": "# Cria a planilha Parametros.\nimport FreeCAD"})
-    check("describe_comment_title", title == "Cria a planilha Parametros" and ic == "code", title)
+                                                   {"code": "# Create the Parametros spreadsheet.\nimport FreeCAD"})
+    check("describe_comment_title", title == "Create the Parametros spreadsheet" and ic == "code", title)
     check("describe_detail_code", "import FreeCAD" in detail)
     _ic, title, _t, hint, detail = W.describe_tool("mcp__freecad__get_object", {"obj_name": "Caixa"})
     check("describe_hint", hint == "Caixa" and '"obj_name"' in detail, hint)
-    _ic, title, *_ = W.describe_tool("run_python", {"code": "x = 1", "resumo": "aumenta a largura"})
-    check("describe_local_resumo", title == "Aumenta a largura", title)
-    _ic, title, *_ = W.describe_tool("algo_novo", {})
-    check("describe_unknown", title == "algo novo", title)
+    _ic, title, *_ = W.describe_tool("run_python", {"code": "x = 1", "resumo": "increase the width"})
+    check("describe_local_resumo", title == "Increase the width", title)
+    _ic, title, *_ = W.describe_tool("something_new", {})
+    check("describe_unknown", title == "something new", title)
 
 
 def test_markdown():
@@ -260,7 +260,7 @@ def test_markdown():
     host.resize(300, 600)
     host.show()
     long_line = "x = " + " + ".join(f"Parametros.largura_{i}" for i in range(12))
-    view.add_text("# Título grande\n\nTexto com `largura` e [link](https://freecad.org).\n\n"
+    view.add_text("# Large heading\n\nText with `width` e [link](https://freecad.org).\n\n"
                   "```python\n" + long_line + "\nprint(x)\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n")
     view.render()
     pump(30)
@@ -274,7 +274,7 @@ def test_markdown():
         if b.blockFormat().hasProperty(QtGui.QTextFormat.BlockCodeFence) and code_px is None:
             code_px = b.begin().fragment().charFormat().font().pixelSize()
         b = b.next()
-    # tamanhos em px (pt só bate com px a 96 dpi): corpo 13, título 15, código 12
+    # Sizes in px (pt matches px only at 96 dpi): body 13, heading 15, code 12.
     check("md_h1_scale", base == 13 and h1 is not None and base < h1 <= round(base * 1.15), f"h1={h1} base={base}")
     check("md_code_px", code_px == 12, f"code={code_px}")
     check("md_code_wraps", doc.idealWidth() <= view.viewport().width() + 1 and view.width() <= 300,
@@ -286,21 +286,21 @@ def test_markdown():
         it = b.begin()
         while not it.atEnd():
             fr = it.fragment()
-            if fr.isValid() and fr.text() == "largura" and fr.charFormat().foreground().color() == accent:
+            if fr.isValid() and fr.text() == "width" and fr.charFormat().foreground().color() == accent:
                 found = True
             it += 1
         b = b.next()
     check("md_inline_code_colored", found)
     check("md_fixed_height", view.height() > 60 and view.verticalScrollBarPolicy() == QtCore.Qt.ScrollBarAlwaysOff,
           str(view.height()))
-    # link sem esquema ("peca.stl") abre fora e não troca a resposta pelo "documento" peca.stl
+    # A link without a scheme ("part.stl") opens externally without replacing the answer with that file.
     opened = []
     real_open = QtGui.QDesktopServices.openUrl
     QtGui.QDesktopServices.openUrl = lambda u: opened.append(QtCore.QUrl(u))
     try:
         link = W.AnswerView()
         lay.addWidget(link)
-        link.add_text("Exportei o arquivo [peca.stl](peca.stl) na pasta.")
+        link.add_text("Exported [peca.stl](peca.stl) to the folder.")
         link.render()
         pump(30)
         before = link.toPlainText()
@@ -318,13 +318,13 @@ def test_markdown():
 
 
 def test_fit_widgets():
-    """Caixas de código, campo de digitação e balão: altura/largura certas na largura real."""
+    """Code boxes, input and bubble: correct height/width at their actual width."""
     TH.tokens()
     host = QtWidgets.QWidget()
     host.setStyleSheet(TH.load_qss())
     host.setFont(TH.ui_font(13))
     lay = QtWidgets.QVBoxLayout(host)
-    code = W.text_view("# Cria a planilha Parametros com largura, altura, espessura e folga\nx=1", 10)
+    code = W.text_view("# Create the Parametros spreadsheet with width, height, thickness and clearance\nx=1", 10)
     lay.addWidget(code)
     prompt = W.Prompt()
     lay.addWidget(prompt)
@@ -348,33 +348,33 @@ def test_fit_widgets():
           and code.height() < h300, info)
     bad = []
     for n in (2, 3, 5, 8):
-        prompt.setPlainText("\n".join(f"linha {i}" for i in range(n)))
+        prompt.setPlainText("\n".join(f"line {i}" for i in range(n)))
         pump(20)
         if prompt.verticalScrollBar().maximum() != 0:
             bad.append(n)
-    prompt.setPlainText("\n".join(f"linha {i}" for i in range(12)))
+    prompt.setPlainText("\n".join(f"line {i}" for i in range(12)))
     pump(20)
     check("prompt_no_scrollbar_until_max", not bad and prompt.verticalScrollBar().maximum() > 0, str(bad))
     pal = prompt.palette()
     check("prompt_placeholder_color", pal.color(QtGui.QPalette.PlaceholderText).name() == QtGui.QColor(TH.T["text3"]).name(),
           pal.color(QtGui.QPalette.PlaceholderText).name(QtGui.QColor.HexArgb))
-    # balão: caminho longo quebra (não some na borda); etiqueta da seleção não é cortada à toa
+    # Bubble: long paths wrap (do not disappear at the edge); do not elide the selection tag unnecessarily.
     sep = chr(92)
-    path = sep.join(["C:", "Users", "usuario", "Documents", "projetos", "suportes", "suporte_parede_v2.FCStd"])
-    text = "salve em " + path
+    path = sep.join(["C:", "Users", "user", "Documents", "projects", "brackets", "wall_bracket_v2.FCStd"])
+    text = "save to " + path
     shown = W.breakable(text)
     check("bubble_breakable", shown.replace(chr(0x200B), "") == text and shown.count(chr(0x200B)) >= 6, repr(shown))
-    bub = W.UserBubble("Arredonde", ["Suporte_parede › Face6"], [], 219)
+    bub = W.UserBubble("Fillet", ["Wall_bracket › Face6"], [], 219)
     lay.insertWidget(0, bub, 0, QtCore.Qt.AlignRight)
     pump(40)
     tag = bub.findChild(QtWidgets.QLabel, "ccCtxTag")
-    check("bubble_tag_not_cut", QtWidgets.QLabel.text(tag) == "Suporte_parede › Face6" and bub.width() <= 219,
+    check("bubble_tag_not_cut", QtWidgets.QLabel.text(tag) == "Wall_bracket › Face6" and bub.width() <= 219,
           f"{QtWidgets.QLabel.text(tag)!r} w={bub.width()}")
     big = W.UserBubble(text, [], [], 219)
     lay.insertWidget(0, big, 0, QtCore.Qt.AlignRight)
     pump(40)
     lab = big.label
-    # (e o balão fica alto o bastante: a coluna mais larga que ele não pode encurtar o texto)
+    # Keep the bubble tall enough: the wider column must not reduce the text height.
     check("bubble_long_path_wraps", big.width() <= 219 and lab.heightForWidth(lab.width()) > lab.fontMetrics().height() * 2
           and lab.height() >= lab.heightForWidth(lab.width()),
           f"w={big.width()} hfw={lab.heightForWidth(lab.width())} h={lab.height()}")
@@ -384,15 +384,15 @@ def test_fit_widgets():
 def test_steps_group():
     TH.tokens()
     g = W.StepsGroup()
-    g.add("a", "code", "Cria a base", "x", detail="import FreeCAD")
-    g.add("b", "eye", "Olhando a peça", "y")
-    check("steps_running_title", g.title.text().startswith("Olhando a peça"), g.title.text())
+    g.add("a", "code", "Create the base", "x", detail="import FreeCAD")
+    g.add("b", "eye", "Viewing the part", "y")
+    check("steps_running_title", g.title.text().startswith("Viewing the part"), g.title.text())
     g.finish_step("a", False, "ok")
     g.finish_step("b", False, "")
     check("steps_rows_ok", all(r.state == "ok" for r in g.rows.values()))
     g.close_group()
     check("steps_autocollapse", g.done and g.list.isHidden(), g.title.text())
-    check("steps_done_title", g.title.text() == "2 passos", g.title.text())
+    check("steps_done_title", g.title.text() == "2 steps", g.title.text())
     g.toggle()
     check("steps_toggle_open", not g.list.isHidden())
     row = g.rows["a"]
@@ -400,22 +400,22 @@ def test_steps_group():
     check("step_details_open", row.expanded() and row._body.findChild(QtWidgets.QPlainTextEdit) is not None)
 
     g2 = W.StepsGroup()
-    g2.add("x", "code", "Falha", "")
-    g2.add("y", "code", "Rodando", "")
-    g2.finish_step("x", True, "Traceback: erro")
+    g2.add("x", "code", "Failure", "")
+    g2.add("y", "code", "Running", "")
+    g2.finish_step("x", True, "Traceback: error")
     g2.close_group(interrupted=True)
-    check("steps_error_stays_open", not g2.list.isHidden() and "1 com erro" in g2.title.text(), g2.title.text())
+    check("steps_error_stays_open", not g2.list.isHidden() and "1 failed" in g2.title.text(), g2.title.text())
     check("steps_interrupted_row", g2.rows["y"].state == "stop")
     check("steps_error_row", g2.rows["x"].state == "err")
     g3 = W.StepsGroup()
-    g3.add("z", "code", "Rodando", "")
+    g3.add("z", "code", "Running", "")
     g3.close_group(interrupted=True)
-    check("steps_interrupted_title", "interrompido" in g3.title.text() and not g3._timer.isActive(), g3.title.text())
+    check("steps_interrupted_title", "interrupted" in g3.title.text() and not g3._timer.isActive(), g3.title.text())
     return g, g2
 
 
 # ---------------------------------------------------------------------------
-# painel inteiro
+# Full panel
 # ---------------------------------------------------------------------------
 
 def make_dock():
@@ -437,10 +437,10 @@ def test_backend():
     claude = B.provider("claude")
     claude.handle({"type": "assistant", "message": {"content": [
         {"type": "tool_use", "id": "tu1", "name": "mcp__freecad__execute_code",
-         "input": {"code": "# Cria a caixa\nbox = 1"}}]}}, r)
+         "input": {"code": "# Create the box\nbox = 1"}}]}}, r)
     claude.handle({"type": "user", "message": {"content": [
         {"type": "tool_result", "tool_use_id": "tu1", "content": [{"type": "text", "text": "Code executed"}]}]}}, r)
-    check("claude_tool_input", calls and calls[0][3].get("code", "").startswith("# Cria"), str(calls[:1]))
+    check("claude_tool_input", calls and calls[0][3].get("code", "").startswith("# Create"), str(calls[:1]))
     check("claude_tool_output", len(calls) > 1 and calls[1][3] == "Code executed", str(calls[1:2]))
 
     calls.clear()
@@ -448,9 +448,9 @@ def test_backend():
     codex.handle({"type": "item.started", "item": {"id": "c1", "type": "mcp_tool_call", "tool": "get_view",
                                                    "arguments": '{"view_name": "Isometric"}'}}, r)
     codex.handle({"type": "item.completed", "item": {"id": "c1", "type": "mcp_tool_call", "tool": "get_view",
-                                                     "error": {"message": "falhou"}}}, r)
+                                                     "error": {"message": "failed"}}}, r)
     check("codex_tool_io", calls[0][3] == {"view_name": "Isometric"} and calls[1][2] is True
-          and calls[1][3] == "falhou", str(calls))
+          and calls[1][3] == "failed", str(calls))
 
     done = []
     r.finished.connect(done.append)
@@ -460,18 +460,18 @@ def test_backend():
         "status": "ERROR", "response": "",
         "error": "There was a network issue connecting to the server, please try again."}}, r)
     msg = done[-1]["result"] if done else ""
-    check("agy_error_message", done and done[-1]["is_error"] and msg.startswith("O Antigravity falhou:")
-          and "rede" in msg and "Algo deu errado" not in msg, msg)
+    check("agy_error_message", done and done[-1]["is_error"] and msg.startswith("Antigravity failed:")
+          and "network" in msg and "Something went wrong" not in msg, msg)
     r._done = False
     agy.handle({"event": "result", "result": {"status": "ERROR", "response": ""}}, r)
-    check("agy_error_no_detail", done[-1]["result"].startswith("O Antigravity falhou"), done[-1]["result"])
+    check("agy_error_no_detail", done[-1]["result"].startswith("Antigravity failed"), done[-1]["result"])
 
     sp = B.SYSTEM_PROMPT
-    check("prompt_active_doc_only", "SÓ no documento ativo" in sp and "outros documentos" in sp, "")
-    check("prompt_no_saveas", "caminho novo" in sp)
-    check("prompt_comment_title", "Comece TODO execute_code" in sp)
+    check("prompt_active_doc_only", "ONLY on the active document" in sp and "other open documents" in sp, "")
+    check("prompt_no_saveas", "new path" in sp)
+    check("prompt_comment_title", "Start EVERY execute_code" in sp)
 
-    if LOCAL is not None:                       # agente local (3 args) -> runner (4 args)
+    if LOCAL is not None:                       # Local agent (3 args) -> runner (4 args).
         r2 = B.ClaudeRunner()
         r2.set_provider(LOCAL)
         got = []
@@ -492,7 +492,7 @@ def test_panel(dock, panel):
           f"empty={panel.stack.widget(0).minimumSizeHint().width()}")
     check("install_idempotent", P.install(MW) is dock and len(MW.findChildren(QtWidgets.QDockWidget, "ChatCAD")) == 1)
     check("one_stylesheet", panel.styleSheet() == "" and "ccSend" in dock.styleSheet())
-    # todos os provedores
+    # All providers
     for prov in B.PROVIDERS:
         panel._apply_provider(prov.key)
         pump(30)
@@ -500,8 +500,8 @@ def test_panel(dock, panel):
         local = getattr(prov, "in_process", False)
         ok = ok and panel.title.gear_btn.isVisibleTo(panel.title) == local
         check(f"provider_{prov.key}", ok, panel.title.state.text())
-        check(f"provider_{prov.key}_status", panel.title.state.text().endswith("pronto"), panel.title.state.text())
-    # escolha de modelo salva por provedor
+        check(f"provider_{prov.key}_status", panel.title.state.text().endswith("ready"), panel.title.state.text())
+    # Save model choice per provider.
     claude = B.provider("claude")
     panel._choose_model(claude, "sonnet")
     check("model_saved", App.ParamGet(P.PREFS).GetString("Model_claude") == "sonnet" and panel._model == "sonnet")
@@ -512,7 +512,7 @@ def test_panel(dock, panel):
         pump(30)
         check("local_prewarm_on_choose", "qwen3:8b" in PREWARM, str(PREWARM))
         check("local_model_kept", panel._model == "qwen3:8b")
-        # menu de modelos: sem ferramentas => desativado (o agente local sempre manda ferramentas)
+        # Model menu: no tool support => disabled (the local agent always sends tools).
         for mode in ("agent", "plan"):
             panel._set_mode(mode)
             panel._build_model_menu()
@@ -522,7 +522,7 @@ def test_panel(dock, panel):
             check(f"model_menu_{mode}_checked", acts.get("qwen3:8b") and acts["qwen3:8b"].isChecked())
         panel._set_mode("agent")
         check("model_menu_cloud_section", any("Claude Code · " in a.text() for a in panel.model_pill.menu().actions()))
-        # sem nenhum modelo (instalação nova / Ollama fechado): a IA local continua escolhível
+        # No models (fresh install / Ollama stopped): local AI remains selectable.
         LOCAL.store.save(catalog="[]")
         panel._apply_provider("claude")
         pump(30)
@@ -537,7 +537,7 @@ def test_panel(dock, panel):
         LOCAL.store.save(catalog=json.dumps(CATALOG))
         panel._choose_model(LOCAL, "qwen3:8b")
         pump(20)
-    # menu de modelos: exe() dos CLIs não roda de novo a cada abertura
+    # Model menu: do not call CLI exe() on every opening.
     calls = []
     for p in B.PROVIDERS:
         p.exe = (lambda f=p.exe: calls.append(1) or f())
@@ -550,11 +550,11 @@ def test_panel(dock, panel):
     finally:
         for p in B.PROVIDERS:
             del p.exe
-    # Antigravity: "agy models" (até 20 s) roda em segundo plano, a troca não trava
+    # Antigravity: "agy models" (up to 20 s) runs in the background without blocking switching.
     agy = B.provider("agy")
     saved = B.AntigravityProvider._models
     B.AntigravityProvider._models = None
-    agy.exe = lambda: sys.executable                 # "python models" falha na hora, sem saída
+    agy.exe = lambda: sys.executable                 # "python models" fails immediately, with no output.
     try:
         t0 = time.perf_counter()
         panel._apply_provider("agy")
@@ -564,30 +564,30 @@ def test_panel(dock, panel):
             if B.AntigravityProvider._models is not None:
                 break
             pump(50)
-        check("agy_models_async", dt < 5.0 and pending and B.AntigravityProvider._models == [("Padrão", "")],
+        check("agy_models_async", dt < 5.0 and pending and B.AntigravityProvider._models == [("Default", "")],
               f"{dt:.2f}s pending={pending} {B.AntigravityProvider._models}")
     finally:
         del agy.exe
         B.AntigravityProvider._models = saved
-    # aviso: a cor do texto acompanha o tipo (o filho é repolido)
+    # Banner: text color follows its kind (child is repolished).
     cols = []
     for kind in ("warn", "info", "error"):
-        panel.banner.show_message(kind, "t", "texto")
+        panel.banner.show_message(kind, "t", "text")
         pump(10)
         cols.append(panel.banner.text.palette().color(QtGui.QPalette.WindowText).name())
     exp = [QtGui.QColor(TH.T[k]).name() for k in ("warn_text", "info_text", "danger_text")]
     check("banner_kind_repolish", cols == exp, f"{cols} {exp}")
     panel.banner.hide()
-    # banner (CLI sem login e local desligado)
-    AUTH.update(ok=False, msg="Claude Code não está conectado.")
+    # Banner (CLI logged out and local server offline).
+    AUTH.update(ok=False, msg="Claude Code is not logged in.")
     panel._apply_provider("claude")
     pump(30)
-    check("banner_cli", panel.banner.isVisible() and "desconectado" in panel.title.state.text(),
+    check("banner_cli", panel.banner.isVisible() and "disconnected" in panel.title.state.text(),
           panel.title.state.text())
     AUTH.update(ok=True, msg="")
     panel._recheck()
     pump(30)
-    check("banner_cleared", not panel.banner.isVisible() and panel.title.state.text().endswith("pronto"))
+    check("banner_cleared", not panel.banner.isVisible() and panel.title.state.text().endswith("ready"))
 
 
 def simulate_turn(panel, with_error=False):
@@ -617,22 +617,22 @@ def test_conversation(dock, panel):
     check("selection_chip", panel.sel_chip.isVisible() and "Caixa › Face6" in panel.sel_chip.text(),
           panel.sel_chip.text())
     panel._toggle_selection()
-    check("selection_toggle_off", panel.sel_chip.property("off") is True and "Ignorando" in panel.sel_chip.text())
+    check("selection_toggle_off", panel.sel_chip.property("off") is True and "Ignoring" in panel.sel_chip.text())
     panel._toggle_selection()
-    # seleção comprida (e ignorada): o chip encolhe com "…", o painel continua cabendo em 300 px
-    Gui.Selection.items = [_SelObj("Pad001", "CaixaPrincipalDoSuporte", ["Face12", "Face13", "Edge4"]),
+    # Long selection (and ignored): the chip elides; the panel still fits within 300 px.
+    Gui.Selection.items = [_SelObj("Pad001", "MainBracketBox", ["Face12", "Face13", "Edge4"]),
                            _SelObj("Pocket002", "Pocket002", ["Edge12"])]
     panel._refresh_selection()
     panel._toggle_selection()
     pump(20)
-    check("chip_fits_300px", dock.minimumSizeHint().width() <= 300 and panel.sel_chip.text().startswith("Ignorando")
-          and "CaixaPrincipalDoSuporte" in panel.sel_chip.toolTip(),
+    check("chip_fits_300px", dock.minimumSizeHint().width() <= 300 and panel.sel_chip.text().startswith("Ignoring")
+          and "MainBracketBox" in panel.sel_chip.toolTip(),
           f"dock={dock.minimumSizeHint().width()} chip={panel.sel_chip.minimumSizeHint().width()}")
     panel._toggle_selection()
     Gui.Selection.items = [_SelObj("Box", "Caixa", ["Face6"])]
     panel._refresh_selection()
 
-    # anexos
+    # Attachments
     folder = tempfile.mkdtemp(prefix="anexos_", dir=_home)
     paths = []
     for i, col in enumerate(("#d9534f", "#5bc0de")):
@@ -653,24 +653,24 @@ def test_conversation(dock, panel):
     check("attach_paste", len(panel._attachments) == 2, str(panel._attachments))
     panel._remove_attachment(panel._attachments[1])
 
-    panel.input.setPlainText("Faça uma caixa 60 x 40 x 20 com tampa")
+    panel.input.setPlainText("Create a 60 x 40 x 20 box with a lid")
     check("send_enabled", panel.send_btn.isEnabled())
     QtTest.QTest.keyClick(panel.input, QtCore.Qt.Key_Return)
     pump(20)
     sent = st["sent"] or {}
-    check("send_called", sent.get("images") == [paths[0]] and sent.get("prompt", "").endswith("com tampa")
+    check("send_called", sent.get("images") == [paths[0]] and sent.get("prompt", "").endswith("with a lid")
           and sent.get("model") == "sonnet" and sent.get("plan") is False, str(sent)[:300])
-    check("send_context", "Contexto da seleção" in sent.get("prompt", ""), sent.get("prompt", "")[:200])
-    check("send_busy_ui", panel.send_btn.busy and "trabalhando" in panel.title.state.text())
+    check("send_context", "Selection context" in sent.get("prompt", ""), sent.get("prompt", "")[:200])
+    check("send_busy_ui", panel.send_btn.busy and "working" in panel.title.state.text())
     check("bubble_shown", panel.stack.currentIndex() == 1 and panel.findChildren(W.UserBubble))
 
     r = panel.runner
     r.turnBreak.emit()
-    r.textDelta.emit("Vou criar a caixa com **parâmetros**.")
-    r.toolStarted.emit("t1", "mcp__freecad__execute_code", {"code": "# Cria a planilha Parametros\nimport FreeCAD"})
+    r.textDelta.emit("I will create the box with **parameters**.")
+    r.toolStarted.emit("t1", "mcp__freecad__execute_code", {"code": "# Create the Parametros spreadsheet\nimport FreeCAD"})
     r.toolStarted.emit("hid", "ToolSearch", {})
-    r.toolFinished.emit("t1", False, [], "Planilha criada")
-    r.toolStarted.emit("t2", "mcp__freecad__execute_code", {"code": "# Faz a caixa e a tampa\nbox = 1"})
+    r.toolFinished.emit("t1", False, [], "Spreadsheet created")
+    r.toolStarted.emit("t2", "mcp__freecad__execute_code", {"code": "# Make the box and lid\nbox = 1"})
     r.toolFinished.emit("t2", False, [], "")
     r.toolStarted.emit("t3", "mcp__freecad__get_view", {"view_name": "Isometric"})
     r.toolFinished.emit("t3", False, [png_bytes()], "")
@@ -680,86 +680,86 @@ def test_conversation(dock, panel):
     check("hidden_tool_skipped", "hid" not in groups[-1].rows)
     check("thumb_added", panel._thumb is not None and not panel._thumb.pix.isNull())
     r.turnBreak.emit()
-    r.textDelta.emit("## Pronto\n\nCriei a caixa. Ajuste `largura` na planilha **Parametros**:\n\n"
-                     "| Parâmetro | Valor |\n|---|---|\n| largura | 60 mm |\n| altura | 20 mm |\n")
+    r.textDelta.emit("## Done\n\nI created the box. Adjust `width` in the **Parametros** spreadsheet:\n\n"
+                     "| Parameter | Value |\n|---|---|\n| width | 60 mm |\n| height | 20 mm |\n")
     pump(120)
     st["busy"] = False
     App.newDocument("Teste")
     r.finished.emit({"is_error": False, "result": ""})
     pump(80)
     footers = panel.findChildren(W.TurnFooter)
-    check("footer_done", footers and footers[-1].label.text().startswith("Concluído em"),
+    check("footer_done", footers and footers[-1].label.text().startswith("Completed in"),
           footers[-1].label.text() if footers else "")
     check("group_collapsed_after_text", groups[-1].done and groups[-1].list.isHidden())
     answers = panel.findChildren(W.AnswerView)
-    check("answers_rendered", len(answers) == 2 and "Pronto" in answers[-1].toPlainText())
-    check("status_ready_again", panel.title.state.text().endswith("pronto") and not panel.send_btn.busy)
+    check("answers_rendered", len(answers) == 2 and "Ready" in answers[-1].toPlainText())
+    check("status_ready_again", panel.title.state.text().endswith("ready") and not panel.send_btn.busy)
     App.closeDocument("Teste")
 
-    # segundo turno com erro de ferramenta (grupo fica aberto) e o usuário para
-    panel.input.setPlainText("Agora arredonde as bordas")
+    # Second turn with a tool error (group stays open), then the user stops.
+    panel.input.setPlainText("Now fillet the edges")
     panel.send()
     pump(10)
-    r.toolStarted.emit("e1", "mcp__freecad__execute_code", {"code": "# Arredonda as bordas\nfillet()"})
+    r.toolStarted.emit("e1", "mcp__freecad__execute_code", {"code": "# Fillet the edges\nfillet()"})
     r.toolFinished.emit("e1", True, [], "Traceback (most recent call last):\n  ...\nPart.OCCError: BRep_API")
-    r.toolStarted.emit("e2", "mcp__freecad__execute_code", {"code": "# Tenta de novo com raio menor"})
+    r.toolStarted.emit("e2", "mcp__freecad__execute_code", {"code": "# Retry with a smaller radius"})
     pump(20)
-    QtTest.QTest.keyClick(panel.input, QtCore.Qt.Key_Escape)          # Esc para
+    QtTest.QTest.keyClick(panel.input, QtCore.Qt.Key_Escape)          # Esc stops.
     pump(20)
-    r.finished.emit({"is_error": True, "result": "Interrompido."})    # o processo morto ainda avisa
-    r.textDelta.emit("texto atrasado")
+    r.finished.emit({"is_error": True, "result": "Interrupted."})    # The killed process still emits a signal.
+    r.textDelta.emit("late text")
     pump(30)
     texts = [f.label.text() for f in panel.findChildren(W.TurnFooter)]
-    notes = [t for t in texts if "Interrompido" in t]
+    notes = [t for t in texts if "Interrupted" in t]
     callouts = panel.findChildren(W.Callout)
     check("stop_one_note", len(notes) == 1 and st["stopped"] == 1 and not callouts, f"{texts} {st}")
     g = panel.findChildren(W.StepsGroup)[-1]
     check("stop_group_open_with_error", g.done and not g.list.isHidden() and g.rows["e2"].state == "stop")
-    check("late_text_ignored", "texto atrasado" not in "".join(a.source_md for a in panel.findChildren(W.AnswerView)))
+    check("late_text_ignored", "late text" not in "".join(a.source_md for a in panel.findChildren(W.AnswerView)))
 
-    # erro do provedor => aviso com "Tentar de novo"
-    panel.input.setPlainText("De novo")
+    # Provider error => callout with "Try again".
+    panel.input.setPlainText("Again")
     panel.send()
     st["busy"] = False
     r.finished.emit({"is_error": True, "result": ""})
     pump(20)
     callouts = panel.findChildren(W.Callout)
-    check("error_callout", callouts and "sem dar detalhes" in callouts[-1].text.text()
-          and callouts[-1].buttons and callouts[-1].buttons[0].text() == "Tentar de novo",
+    check("error_callout", callouts and "without details" in callouts[-1].text.text()
+          and callouts[-1].buttons and callouts[-1].buttons[0].text() == "Try again",
           callouts[-1].text.text() if callouts else "")
-    check("error_not_generic", "Algo deu errado" not in callouts[-1].text.text())
+    check("error_not_generic", "Something went wrong" not in callouts[-1].text.text())
 
-    # C19: "Tentar de novo" num aviso antigo manda o pedido daquele aviso e não mexe no rascunho
+    # C19: "Try again" on an older callout sends that callout\'s request without changing the draft.
     first = callouts[-1]
-    panel.input.setPlainText("Outro pedido")
+    panel.input.setPlainText("Another request")
     panel.send()
     st["busy"] = False
-    r.finished.emit({"is_error": True, "result": "falhou de novo"})
+    r.finished.emit({"is_error": True, "result": "failed again"})
     pump(20)
     draft_img = os.path.join(_home, "rascunho.png")
     QtGui.QImage.fromData(png_bytes(80, 60)).save(draft_img)
-    panel.input.setPlainText("rascunho longo")
+    panel.input.setPlainText("long draft")
     panel._attach_files([draft_img])
     st["sent"] = None
     first.buttons[0].click()
     pump(20)
     sent = st["sent"] or {}
-    check("retry_uses_callout_request", sent.get("prompt", "").endswith("De novo") and sent.get("images") == [],
+    check("retry_uses_callout_request", sent.get("prompt", "").endswith("Again") and sent.get("images") == [],
           str(sent)[:200])
-    check("retry_keeps_draft", panel.input.toPlainText() == "rascunho longo"
+    check("retry_keeps_draft", panel.input.toPlainText() == "long draft"
           and panel._attachments == [draft_img], f"{panel.input.toPlainText()!r} {panel._attachments}")
-    # o CLI ainda fecha depois da resposta: "Tentar de novo" entra na fila e sai no idle
+    # CLI still exiting after the answer: queue "Try again" and send on idle.
     st["busy"] = True
     panel._set_busy(False)
     st["sent"] = None
-    panel._retry(("Pedido na fila", []))
-    queued = panel._send_when_idle == ("Pedido na fila", []) and st["sent"] is None
+    panel._retry(("Queued request", []))
+    queued = panel._send_when_idle == ("Queued request", []) and st["sent"] is None
     st["busy"] = False
     panel._on_idle()
     pump(20)
     sent = st["sent"] or {}
-    check("retry_queued_while_closing", queued and sent.get("prompt", "").endswith("Pedido na fila")
-          and panel.input.toPlainText() == "rascunho longo", str(sent)[:200])
+    check("retry_queued_while_closing", queued and sent.get("prompt", "").endswith("Queued request")
+          and panel.input.toPlainText() == "long draft", str(sent)[:200])
     st["busy"] = False
     r.finished.emit({"is_error": False, "result": ""})
     pump(20)
@@ -775,36 +775,36 @@ def test_local_turn(panel):
     panel._choose_model(LOCAL, "qwen3:8b")
     pump(20)
     st = simulate_turn(panel)
-    panel.input.setPlainText("Faça um suporte de parede")
+    panel.input.setPlainText("Create a wall bracket")
     panel.send()
     sent = st["sent"] or {}
-    check("local_no_panel_context", "Contexto da seleção" not in sent.get("prompt", "x")
+    check("local_no_panel_context", "Selection context" not in sent.get("prompt", "x")
           and sent.get("model") == "qwen3:8b" and sent.get("use_selection") is True, str(sent)[:200])
     r = panel.runner
     r.toolStarted.emit("local-1", "thinking", {})
     r.toolFinished.emit("local-1", False, [], "")
-    r.toolStarted.emit("call_1", "run_python", {"code": "# Cria o suporte\nPart.makeBox(1,1,1)",
-                                                "resumo": "cria o suporte"})
+    r.toolStarted.emit("call_1", "run_python", {"code": "# Create the bracket\nPart.makeBox(1,1,1)",
+                                                "resumo": "create the bracket"})
     r.toolFinished.emit("call_1", False, [], "")
     r.toolStarted.emit("call_2", "set_parameter", {"nome": "largura", "valor": "60"})
     r.toolFinished.emit("call_2", False, [], "")
     r.toolStarted.emit("local-2", "view_screenshot", {})
     r.toolFinished.emit("local-2", False, [png_bytes(400, 260, "#4a5568")], "")
     r.turnBreak.emit()
-    r.textDelta.emit("Pronto: o suporte tem **60 mm**. Mude `largura` para ajustar.")
+    r.textDelta.emit("Done: the bracket is **60 mm**. Change `width` to adjust it.")
     st["busy"] = False
     r.finished.emit({"is_error": False, "result": "ok"})
     pump(80)
     g = panel.findChildren(W.StepsGroup)[-1]
     titles = [row.title.text() for row in g.rows.values()]
-    check("local_rows", titles[:1] and titles[0].startswith("Pensou por") and "Cria o suporte" in titles,
+    check("local_rows", titles[:1] and titles[0].startswith("Thought for") and "Create the bracket" in titles,
           str(titles))
     st["busy"] = True
-    r.failed.emit("O servidor de IA local não respondeu.")
+    r.failed.emit("The local AI server did not respond.")
     st["busy"] = False
     pump(20)
     check("local_failed_callout", panel.findChildren(W.Callout))
-    # anexo + modelo sem visão e sem ponte => aviso
+    # Attachment + model without vision or bridge => warning.
     pth = os.path.join(_home, "v.png")
     QtGui.QImage.fromData(png_bytes()).save(pth)
     LOCAL.store.save(vision_model="")
@@ -815,15 +815,15 @@ def test_local_turn(panel):
     check("vision_warning", warn_shown == (bridge is None), f"{warn_shown} {bridge}")
     panel._remove_attachment(pth)
 
-    # C17: chip "Ignorando" com a IA local: o runner recebe use_selection=False (o agente monta o contexto)
+    # C17: "Ignoring" chip with local AI: the runner receives use_selection=False (agent builds context).
     Gui.Selection.items = [_SelObj("Pad", "Pad", ["Face6"])]
     panel._refresh_selection()
     panel._toggle_selection()
-    panel.input.setPlainText("Arredonde só esta face")
+    panel.input.setPlainText("Fillet only this face")
     panel.send()
     sent = st["sent"] or {}
     check("local_selection_ignored", sent.get("use_selection") is False
-          and sent.get("prompt") == "Arredonde só esta face", str(sent)[:200])
+          and sent.get("prompt") == "Fillet only this face", str(sent)[:200])
     st["busy"] = False
     r.finished.emit({"is_error": False, "result": "ok"})
     pump(40)
@@ -833,7 +833,7 @@ def test_local_turn(panel):
 
 
 class FakeCLI(B.Provider):
-    """CLI de mentira com processo de verdade (o próprio Python), para o caminho do QProcess."""
+    """Fake CLI with a real process (Python itself), exercising the QProcess path."""
     key = "fakecli"
     name = "FakeCLI"
     login_hint = ""
@@ -843,14 +843,14 @@ class FakeCLI(B.Provider):
         return sys.executable
 
     def models(self):
-        return [("Padrão", "")]
+        return [("Default", "")]
 
     def build(self, prompt, model, plan, session, first_turn, cwd, images=()):
         return ["-I", "-c", self.script], {}, None
 
     def handle(self, ev, sink):
         if ev.get("type") == "result":
-            sink.text("Pronto.")
+            sink.text("Done.")
             sink.done(False, "")
 
 
@@ -865,9 +865,9 @@ def chat_items(panel):
 
 
 def test_cli_process(dock, panel):
-    """Parar, nova conversa no meio e o CLI que demora a sair depois do "result" (QProcess real)."""
+    """Stop, start a new conversation mid-turn, and a CLI slow to exit after "result" (real QProcess)."""
     r = panel.runner
-    for n in ("send", "busy", "stop"):                 # tira os falsos do simulate_turn
+    for n in ("send", "busy", "stop"):                 # Remove the simulate_turn fakes.
         try:
             delattr(r, n)
         except AttributeError:
@@ -877,8 +877,8 @@ def test_cli_process(dock, panel):
     try:
         panel._apply_provider("fakecli")
         pump(50)
-        # 1. Parar: botão volta a Enviar na hora; 2º clique e Esc não somam outro "Interrompido"
-        panel.input.setPlainText("oi")
+        # 1. Stop: immediately restore Send; a second click or Esc must not add another "Interrupted".
+        panel.input.setPlainText("hello")
         panel.send()
         pump(200)
         busy_before = r.busy()
@@ -888,50 +888,50 @@ def test_cli_process(dock, panel):
         QtTest.QTest.keyClick(panel.input, QtCore.Qt.Key_Escape)
         pump(600)
         items = chat_items(panel)
-        stops = [i for i in items if "Interrompido" in i]
+        stops = [i for i in items if "Interrupted" in i]
         check("cli_stop_once", busy_before and state_now == (False, False) and len(stops) == 1
               and not any(i.startswith("Callout") for i in items), f"{state_now} {items}")
-        # 2. Nova conversa com o turno rodando: o processo morto não deixa erro na conversa nova
-        panel.input.setPlainText("de novo")
+        # 2. New conversation during a turn: killed process must not add an error to the new conversation.
+        panel.input.setPlainText("again")
         panel.send()
         pump(200)
         panel.new_chat()
         pump(600)
-        panel.input.setPlainText("terceiro")
+        panel.input.setPlainText("third")
         panel.send()
         pump(100)
         items = chat_items(panel)
         check("cli_new_chat_no_stale_error", items == ["UserBubble", "TurnHeader"], str(items))
         panel._send_or_stop()
         pump(200)
-        # 3. "result" chega e o processo ainda leva 1,5 s para sair: botão já é Enviar e o Enter
-        #    nesse meio-tempo entra na fila (sai quando o processo fecha)
+        # 3. "result" arrives, but the process takes another 1.5 s to exit: the button already says Send;
+        # Enter during that time queues a request (sent when the process exits).
         fake.script = ("import json, sys, time; print(json.dumps({'type': 'result'})); "
                        "sys.stdout.flush(); time.sleep(2.5)")
         panel.new_chat()
-        panel.input.setPlainText("rápido")
+        panel.input.setPlainText("quick")
         panel.send()
-        for _ in range(100):                           # espera o "result" (Python pode demorar a abrir)
+        for _ in range(100):                           # Wait for "result" (Python may take time to start).
             pump(50)
-            if any(i.startswith("TurnFooter:Concluído") for i in chat_items(panel)):
+            if any(i.startswith("TurnFooter:Completed") for i in chat_items(panel)):
                 break
         mid = (r.busy(), panel.send_btn.busy, panel.send_btn.toolTip(), panel.title.state.text())
-        panel.input.setPlainText("na fila")
-        # C12/C16: Esc e o botão (que já mostra Enviar) não param o turno que terminou; o clique entra na fila
+        panel.input.setPlainText("queued")
+        # C12/C16: Esc and Send must not stop a completed turn; queue the click.
         QtTest.QTest.keyClick(panel.input, QtCore.Qt.Key_Escape)
         panel.send_btn.click()
         pump(10)
-        queued = panel._send_when_idle and panel.input.toPlainText() == "na fila"
+        queued = panel._send_when_idle and panel.input.toPlainText() == "queued"
         check("cli_click_after_result_queues", queued and r.busy()
-              and not any("Interrompido" in i for i in chat_items(panel)), str(chat_items(panel)))
-        check("cli_button_after_result", mid[0] and not mid[1] and mid[2].startswith("Enviar")
-              and mid[3].endswith("pronto"), str(mid))
+              and not any("Interrupted" in i for i in chat_items(panel)), str(chat_items(panel)))
+        check("cli_button_after_result", mid[0] and not mid[1] and mid[2].startswith("Send")
+              and mid[3].endswith("ready"), str(mid))
         for _ in range(200):
             pump(50)
             if len(panel._bubbles) == 2:
                 break
         check("cli_queued_send_after_exit", queued and len(panel._bubbles) == 2
-              and panel._bubbles[-1].label.text() == "na fila" and not panel.input.toPlainText(),
+              and panel._bubbles[-1].label.text() == "queued" and not panel.input.toPlainText(),
               f"queued={queued} bubbles={len(panel._bubbles)}")
         for _ in range(200):
             pump(50)
@@ -943,7 +943,7 @@ def test_cli_process(dock, panel):
         panel.new_chat()
         B.PROVIDERS.remove(fake)
         panel._apply_provider("claude")
-        for _ in range(200):                           # nenhum processo vivo no fim (os._exit no Windows)
+        for _ in range(200):                           # No process left running at the end (os._exit on Windows).
             pump(25)
             if not any(p.state() != QtCore.QProcess.NotRunning for p in panel.findChildren(QtCore.QProcess)):
                 break
@@ -951,14 +951,14 @@ def test_cli_process(dock, panel):
 
 
 def test_settings_during_turn(panel):
-    """Salvar a configuração da IA local no meio de um turno para como o botão Parar e limpa a conversa."""
+    """Saving local AI settings mid-turn stops it as the Stop button does and clears the conversation."""
     if LOCAL is None:
         return
     import chatcad_settings as CS
     panel._choose_model(LOCAL, "qwen3:8b")
     pump(20)
     st = simulate_turn(panel)
-    panel.input.setPlainText("Faça um suporte")
+    panel.input.setPlainText("Create a bracket")
     panel.send()
     panel.runner.toolStarted.emit("local-9", "reading", {})
     pump(20)
@@ -976,14 +976,14 @@ def test_settings_during_turn(panel):
 
 
 def test_panel_dialogs(panel):
-    """A janela de desenho é liberada depois de usada (não fica pendurada na janela principal)."""
+    """Release the drawing dialog after use (do not leave it attached to the main window)."""
     import chatcad_sketch as S
     real_exec = S.SketchDialog.exec
     S.SketchDialog.exec = lambda self: QtWidgets.QDialog.Accepted
     try:
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         before = len(MW.findChildren(S.SketchDialog))
-        img = panel._sketch(S.blank_sheet(), "Folha")
+        img = panel._sketch(S.blank_sheet(), "Sheet")
         pump(20)
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         after = len(MW.findChildren(S.SketchDialog))
@@ -993,14 +993,14 @@ def test_panel_dialogs(panel):
 
 
 def test_review_fixes(panel):
-    """Regressões da revisão: colar do Office, texto puro, visualizador liberado, desfazer do croqui,
-    imagem vazia e aviso de privacidade da IA local."""
+    """Review regressions: Office paste, plain text, released viewer, drawing undo,
+    empty image and local AI privacy notice."""
     import chatcad_settings as CS
     import chatcad_sketch as S
     panel.new_chat()
     panel._apply_provider("claude")
     pump(20)
-    # C20: texto + bitmap (Excel) cola o texto; o botão "Colar print" ainda anexa a imagem
+    # C20: text + bitmap (Excel) pastes text; "Paste screenshot" still attaches the image.
     panel.input.clear()
     md = QtCore.QMimeData()
     md.setText("60\t40\t20")
@@ -1021,8 +1021,8 @@ def test_review_fixes(panel):
     for p in list(panel._attachments):
         panel._remove_attachment(p)
 
-    # D4: título/dica do modelo e Label do documento são texto puro
-    lab = W.ElidedLabel('Cria <a href="x">clique</a> <b>ok</b>')
+    # D4: model title/tooltip and document Label are plain text.
+    lab = W.ElidedLabel('Create <a href="x">click</a> <b>ok</b>')
     lab.resize(600, 20)
     tip = lab.toolTip()
     check("elided_plain_text", lab.textFormat() == QtCore.Qt.PlainText and "&lt;a href" in tip
@@ -1033,12 +1033,12 @@ def test_review_fixes(panel):
           chip.toolTip())
     check("plain_tip_untouched", W.plain_tip("Caixa › Face6") == "Caixa › Face6")
 
-    # D2: o visualizador da miniatura é liberado depois de fechar
+    # D2: release the thumbnail viewer after closing.
     real_exec = W.ImageViewer.exec
     W.ImageViewer.exec = lambda self: QtWidgets.QDialog.Accepted
     try:
         thumb = W.ImageThumb(png_bytes())
-        thumb.setParent(MW)                            # pai real: a janela principal
+        thumb.setParent(MW)                            # Real parent: the main window.
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         before = len(MW.findChildren(W.ImageViewer))
         thumb.open_viewer()
@@ -1051,8 +1051,8 @@ def test_review_fixes(panel):
     thumb.setParent(None)
     thumb.deleteLater()
 
-    # C34: clique sem traço não vira passo de desfazer nem apaga o refazer
-    dlg = S.SketchDialog(S.blank_sheet(), "Folha", MW)
+    # C34: a click without a stroke neither adds undo nor clears redo.
+    dlg = S.SketchDialog(S.blank_sheet(), "Sheet", MW)
     dlg.resize(1000, 760)
     dlg.show()
     pump(20)
@@ -1081,7 +1081,7 @@ def test_review_fixes(panel):
     dlg.close()
     dlg.deleteLater()
 
-    # D3: imagem vazia não divide por zero nem vira anexo fantasma
+    # D3: an empty image must not divide by zero or create a phantom attachment.
     n_err = len(ERRORS)
     cv = S.Canvas(QtGui.QImage())
     cv.resize(400, 300)
@@ -1092,15 +1092,15 @@ def test_review_fixes(panel):
     pump(10)
     check("sketch_null_image_no_crash", len(ERRORS) == n_err, "\n".join(ERRORS[n_err:])[:600])
     cv.deleteLater()
-    got = panel._sketch(QtGui.QImage(), "Desenhar por cima")
+    got = panel._sketch(QtGui.QImage(), "Annotate image")
     panel._attach_qimage(QtGui.QImage(), "vista")
     check("sketch_null_image_refused", got is None and not panel._attachments
           and panel.vision_warn.isVisibleTo(panel), panel.vision_warn.text())
 
-    # C35: "nada sai do seu computador" só com o servidor local (loopback)
-    check("privacy_note_loopback", "nada sai" in CS.privacy_note("http://localhost:11434"))
-    remote = CS.privacy_note("https://ia.exemplo.com/v1")
-    check("privacy_note_remote", "nada sai" not in remote and "ia.exemplo.com" in remote, remote)
+    # C35: "nothing leaves this computer" only with a local server (loopback).
+    check("privacy_note_loopback", "nothing leaves" in CS.privacy_note("http://localhost:11434"))
+    remote = CS.privacy_note("https://ai.example.com/v1")
+    check("privacy_note_remote", "nothing leaves" not in remote and "ai.example.com" in remote, remote)
     if LOCAL is not None:
         old_url = LOCAL.settings()["base_url"]
         try:
@@ -1108,18 +1108,18 @@ def test_review_fixes(panel):
             panel._apply_provider(LOCAL.key)
             pump(20)
             foot = panel.footnote.text()
-            _t, body = panel._local_problem("O servidor de IA local não respondeu.")
+            _t, body = panel._local_problem("The local AI server did not respond.")
             sd = CS.LocalSettingsDialog(LOCAL, MW)
             hint = sd.privacy.text()
             sd.url.setText("http://127.0.0.1:11434")
             hint_local = sd.privacy.text()
             sd.deleteLater()
-            check("privacy_remote_local_server", "nada sai" not in foot.lower() and "192.168.0.50" in foot
-                  and "nada sai" not in body.lower() and "nada sai" not in hint and "nada sai" in hint_local,
+            check("privacy_remote_local_server", "nothing leaves" not in foot.lower() and "192.168.0.50" in foot
+                  and "nothing leaves" not in body.lower() and "nothing leaves" not in hint and "nothing leaves" in hint_local,
                   f"{foot} | {body} | {hint}")
             LOCAL.store.save(base_url="http://127.0.0.1:11434")
             panel._sync_footnote()
-            check("privacy_loopback_footnote", "nada sai" in panel.footnote.text(), panel.footnote.text())
+            check("privacy_loopback_footnote", "nothing leaves" in panel.footnote.text(), panel.footnote.text())
         finally:
             LOCAL.store.save(base_url=old_url)
             panel._apply_provider("claude")
@@ -1128,8 +1128,8 @@ def test_review_fixes(panel):
 
 def test_sketch_and_settings():
     import chatcad_sketch as S
-    dlg = S.SketchDialog(S.blank_sheet(), "Folha em branco", MW)
-    dlg.resize(1000, 760)                            # (a tela offscreen tem 800 px: abriria compacta)
+    dlg = S.SketchDialog(S.blank_sheet(), "Blank drawing sheet", MW)
+    dlg.resize(1000, 760)                            # The offscreen display is 800 px wide: the dialog would open compact.
     dlg.show()
     pump(30)
     check("sketch_wide_labels", dlg.tool_buttons["pen"].toolButtonStyle() == QtCore.Qt.ToolButtonTextBesideIcon
@@ -1165,7 +1165,7 @@ def test_sketch_and_settings():
     dlg.redo_btn.click()
     check("sketch_image", not dlg.image().isNull())
     dlg.close()
-    narrow = S.SketchDialog(S.blank_sheet(), "Folha em branco", MW)
+    narrow = S.SketchDialog(S.blank_sheet(), "Blank drawing sheet", MW)
     narrow.resize(700, 500)
     narrow.show()
     pump(30)
@@ -1184,7 +1184,7 @@ def test_sketch_and_settings():
         sd = CS.LocalSettingsDialog(LOCAL, MW)
         sd.show()
         pump(30)
-        sd.show_result("ok", "Ollama 0.40.2 · 2 modelo(s) com ferramentas: qwen3:8b, qwen2.5vl:7b")
+        sd.show_result("ok", "Ollama 0.40.2 · 2 model(s) with tool support: qwen3:8b, qwen2.5vl:7b")
         pump(20)
         check("settings_themed", sd.objectName() == "ccSettings" and sd.findChild(QtWidgets.QPushButton, "ccPrimary"))
         shot(sd, "06_config_ia_local")
@@ -1196,11 +1196,11 @@ def test_sketch_and_settings():
                              "size": "7B", "family": "llava"}]
         sd._tmp = types.SimpleNamespace(catalog=lambda: tested,
                                         settings=lambda: dict(LOCAL.settings(), catalog=json.dumps(tested)))
-        sd._tested(True, "Ollama 0.40.2 · 2 modelo(s) com ferramentas")
+        sd._tested(True, "Ollama 0.40.2 · 2 model(s) with tool support")
         items = [sd.vision.itemData(i) for i in range(sd.vision.count())]
         check("settings_vision_from_tested_server", "llava:7b" in items, str(items))
-        sd._tested(False, "O servidor de IA local não respondeu em http://127.0.0.1:11434 "
-                          "(Connection refused). Ele está aberto?")
+        sd._tested(False, "The local AI server did not respond at http://127.0.0.1:11434 "
+                          "(Connection refused). Is it running?")
         check("settings_friendly_error", "Connection refused" not in sd.test_out.text()
               and "Connection refused" in sd.test_out.toolTip(), sd.test_out.text())
         sd.close()
@@ -1209,7 +1209,7 @@ def test_sketch_and_settings():
 def take_shots(dock, panel):
     if not SHOTS:
         return
-    # 1. tela inicial (IA local + qwen3:8b), largura padrão
+    # 1. Start screen (local AI + qwen3:8b), standard width.
     panel.new_chat()
     if LOCAL is not None:
         panel._choose_model(LOCAL, "qwen3:8b")
@@ -1217,7 +1217,7 @@ def take_shots(dock, panel):
     Gui.Selection.items = []
     pump(500)
     shot(dock, "01_inicio")
-    # 2. menu de modelos aberto
+    # 2. Model menu open
     m = panel.model_pill.menu()
     panel._build_model_menu()
     m.popup(panel.model_pill.mapToGlobal(QtCore.QPoint(0, 0)))
@@ -1230,11 +1230,11 @@ def take_shots(dock, panel):
     pump(60)
     shot(qm, "02b_menu_acoes")
     qm.hide()
-    # 3. conversa: um grupo recolhido, um aberto com ENTRADA
+    # 3. Conversation: one collapsed group, one expanded with INPUT.
     st = simulate_turn(panel)
     Gui.Selection.items = [_SelObj("Box", "Caixa", ["Face6"])]
     panel._refresh_selection()
-    panel.input.setPlainText("Faça uma caixa 60 x 40 x 20 mm com tampa de encaixe")
+    panel.input.setPlainText("Create a 60 x 40 x 20 mm box with a fitted lid")
     pth = os.path.join(_home, "croqui.png")
     QtGui.QImage.fromData(png_bytes(300, 200, "#f2f2f2")).save(pth)
     panel._attach_files([pth])
@@ -1242,25 +1242,25 @@ def take_shots(dock, panel):
     r = panel.runner
     r.toolStarted.emit("l1", "thinking", {})
     r.toolFinished.emit("l1", False, [], "")
-    r.toolStarted.emit("c1", "run_python", {"code": "# Cria a planilha Parametros\nsheet = doc.addObject("
+    r.toolStarted.emit("c1", "run_python", {"code": "# Create the Parametros spreadsheet\nsheet = doc.addObject("
                                                    "'Spreadsheet::Sheet', 'Parametros')\nsheet.set('B1', '60')"})
-    r.toolFinished.emit("c1", False, [], "Planilha criada com 4 parâmetros.")
-    r.toolStarted.emit("c2", "run_python", {"code": "# Faz a caixa oca com paredes de 2 mm\nbox = 1"})
+    r.toolFinished.emit("c1", False, [], "Spreadsheet created with 4 parameters.")
+    r.toolStarted.emit("c2", "run_python", {"code": "# Make the hollow box with 2 mm walls\nbox = 1"})
     r.toolFinished.emit("c2", False, [], "")
     r.turnBreak.emit()
-    r.textDelta.emit("Criei a base. Agora vou fazer a tampa com encaixe de 0,2 mm de folga.")
-    r.toolStarted.emit("c3", "run_python", {"code": "# Faz a tampa com encaixe\nlid = 2\nlid.Placement = p",
-                                            "resumo": "faz a tampa"})
-    r.toolFinished.emit("c3", False, [], "Tampa criada: 60 x 40 x 3 mm.")
+    r.textDelta.emit("I created the base. Now I will make the fitted lid with 0.2 mm clearance.")
+    r.toolStarted.emit("c3", "run_python", {"code": "# Make the fitted lid\nlid = 2\nlid.Placement = p",
+                                            "resumo": "make the lid"})
+    r.toolFinished.emit("c3", False, [], "Lid created: 60 x 40 x 3 mm.")
     r.toolStarted.emit("c4", "set_parameter", {"nome": "folga", "valor": "0.2"})
-    r.toolFinished.emit("c4", True, [], "ERRO: o parâmetro 'folga' não existe na planilha.")
+    r.toolFinished.emit("c4", True, [], "ERROR: parameter 'clearance' does not exist in the spreadsheet.")
     r.toolStarted.emit("c5", "view_screenshot", {})
     r.toolFinished.emit("c5", False, [png_bytes(480, 300, "#3b4250")], "")
     r.turnBreak.emit()
-    r.textDelta.emit("## Pronto\n\nA caixa tem **60 × 40 × 20 mm** e a tampa encaixa por cima.\n\n"
-                     "- Para mudar o tamanho, edite `largura` e `altura` na planilha.\n"
-                     "- A folga da tampa está em `folga_tampa`.\n\n"
-                     "| Parâmetro | Valor |\n|---|---|\n| largura | 60 mm |\n| altura | 20 mm |\n")
+    r.textDelta.emit("## Done\n\nThe box is **60 × 40 × 20 mm** and the lid fits on top.\n\n"
+                     "- To change the size, edit `width` and `height` in the spreadsheet.\n"
+                     "- Lid clearance is in `lid_clearance`.\n\n"
+                     "| Parameter | Value |\n|---|---|\n| width | 60 mm |\n| height | 20 mm |\n")
     st["busy"] = False
     r.finished.emit({"is_error": False, "result": ""})
     pump(200)
@@ -1281,9 +1281,9 @@ def take_shots(dock, panel):
     pump(60)
     shot(dock, "03b_conversa_fim")
     MW.resize(1280, 820)
-    # 4. aviso do Ollama desligado
-    AUTH.update(ok=False, msg="O servidor de IA local não respondeu em http://127.0.0.1:11434 "
-                              "(Connection refused). Ele está aberto?")
+    # 4. Ollama offline banner
+    AUTH.update(ok=False, msg="The local AI server did not respond at http://127.0.0.1:11434 "
+                              "(Connection refused). Is it running?")
     panel._recheck()
     panel.new_chat()
     pump(80)
@@ -1291,15 +1291,15 @@ def take_shots(dock, panel):
     AUTH.update(ok=True, msg="")
     panel._recheck()
     pump(40)
-    # 7. painel a 300 px, com conversa
+    # 7. Panel at 300 px with a conversation.
     MW.resizeDocks([dock], [300], QtCore.Qt.Horizontal)
     pump(200)
     shot(dock, "07_painel_300px_inicio")
-    panel.input.setPlainText("Faça um furo de 5 mm no centro da face selecionada")
+    panel.input.setPlainText("Make a 5 mm hole in the center of the selected face")
     panel.send()
-    r.toolStarted.emit("d1", "run_python", {"code": "# Faz o furo de 5 mm\nhole = 1"})
+    r.toolStarted.emit("d1", "run_python", {"code": "# Make the 5 mm hole\nhole = 1"})
     r.toolFinished.emit("d1", False, [], "")
-    r.toolStarted.emit("d2", "run_python", {"code": "# Confere o sólido"})
+    r.toolStarted.emit("d2", "run_python", {"code": "# Check the solid"})
     pump(400)
     shot(dock, "07b_painel_300px_trabalhando")
 
@@ -1336,9 +1336,9 @@ def main():
 
 
 def hard_exit(code):
-    """Sai sem destrutores do Qt/FreeCAD. No Windows, os._exit ainda roda o DLL_PROCESS_DETACH das
-    DLLs do Qt com a QApplication viva, e às vezes isso dá access violation depois de os resultados
-    já estarem impressos; TerminateProcess sai direto com o código certo."""
+    """Exit without Qt/FreeCAD destructors. On Windows, os._exit still runs Qt DLL_PROCESS_DETACH
+    while QApplication is alive; this can cause an access violation after printing results.
+    TerminateProcess exits directly with the correct code."""
     sys.stdout.flush()
     sys.stderr.flush()
     if sys.platform == "win32":

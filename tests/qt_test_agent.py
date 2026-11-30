@@ -1,7 +1,7 @@
-"""Testes do laço do agente (Qt + HTTP de verdade) contra um servidor falso que imita o Ollama.
-Rodar com o Python do FreeCAD (tem PySide6), sem abrir o FreeCAD:
-  set QT_QPA_PLATFORM=offscreen
-  "<FreeCAD>/bin/python.exe" -I tests/qt_test_agent.py
+# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+"""Test the agent loop (real Qt + HTTP) against a fake server that mimics Ollama.
+Run with FreeCAD Python (includes PySide6), without launching FreeCAD:
+  QT_QPA_PLATFORM=offscreen "<FreeCAD Python>" -I tests/qt_test_agent.py
 """
 import json
 import os
@@ -29,11 +29,11 @@ def check(name, cond, info=""):
 
 
 # ---------------------------------------------------------------------------
-# servidor falso
+# Fake server
 # ---------------------------------------------------------------------------
 
 class Script:
-    responses = []      # [(status, [linhas json], atraso_por_linha)]
+    responses = []      # [(status, [JSON lines], delay_per_line)]
     requests = []
     disconnects = 0
 
@@ -86,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
                                "model_info": {"x.context_length": 40960}})
         Script.requests.append(body)
         if not Script.responses:
-            return self._json({"error": "sem resposta roteirizada"}, 500)
+            return self._json({"error": "no scripted response"}, 500)
         status, lines, delay = Script.responses.pop(0)
         if body.get("stream") is False:
             time.sleep(delay)
@@ -113,7 +113,7 @@ BASE = f"http://127.0.0.1:{SERVER.server_address[1]}"
 
 
 # ---------------------------------------------------------------------------
-# ferramentas falsas (o FreeCAD de verdade é testado em fc_test_tools.py)
+# Fake tools (real FreeCAD is tested in fc_test_tools.py)
 # ---------------------------------------------------------------------------
 
 class FakeTools:
@@ -128,19 +128,19 @@ class FakeTools:
         self.turn = {"changed": False, "selection": selection}
 
     def end_turn(self, save=True):
-        return "Documento salvo."
+        return "Document saved."
 
-    selected = ""         # seleção que o "usuário" tem no FreeCAD (vai no contexto se não for ignorada)
+    selected = ""         # The "user" selection in FreeCAD (included in context unless ignored).
 
     def context_text(self):
-        ctx = "Documento ativo: Teste (não salvo)\nDocumento vazio."
+        ctx = "Active document: Teste (unsaved)\nEmpty document."
         if FakeTools.selected and (self.turn or {}).get("selection", True):
-            ctx += "\nSeleção do usuário:\n- " + FakeTools.selected
+            ctx += "\nUser selection:\n- " + FakeTools.selected
         return ctx
 
-    problems = ""         # problemas que o "documento" tem agora (mesmo formato do final_warnings)
-    effects = {}          # código do run_python -> novo valor de problems
-    during = None         # chamado dentro da ferramenta (simula Gui.updateGui bombeando eventos)
+    problems = ""         # Current "document" problems (same format as final_warnings).
+    effects = {}          # run_python code -> new value of problems.
+    during = None         # Called inside a tool (simulates Gui.updateGui pumping events).
 
     def final_warnings(self):
         if not (self.turn and self.turn.get("changed")):
@@ -152,19 +152,19 @@ class FakeTools:
 
     def dispatch(self, name, args):
         self.calls.append((name, args))
-        if name == "run_python" and args.get("code") == "reentra" and FakeTools.during:
+        if name == "run_python" and args.get("code") == "reenter" and FakeTools.during:
             hook, FakeTools.during = FakeTools.during, None
             hook()
-        if name == "run_python" and args.get("code") == "falha":
-            return False, "ERRO: NameError: 'x' não é um parâmetro", []
-        if name == "run_python" and args.get("code") == "falha2":
-            return False, "ERRO: TypeError: outro erro", []
+        if name == "run_python" and args.get("code") == "failure":
+            return False, "ERROR: NameError: 'x' is not a parameter", []
+        if name == "run_python" and args.get("code") == "failure2":
+            return False, "ERROR: TypeError: another error", []
         if name in ("run_python", "set_parameter"):
             self.turn["changed"] = True
             if args.get("code") in FakeTools.effects:
                 FakeTools.problems = FakeTools.effects[args["code"]]
-            return True, "OK (0.1 s).\nVerificação: Peca: sólido único válido", []
-        return True, f"resultado de {name}", []
+            return True, "OK (0.1 s).\nVerification: Peca: single valid solid", []
+        return True, f"result of {name}", []
 
 
 def make_agent(**cfg):
@@ -202,13 +202,13 @@ def text_of(log):
 
 
 def turn_nudges(agent):
-    """Empurrões só do último turno (depois do último pedido de verdade do usuário)."""
+    """Nudges from the last turn only (after the last real user request)."""
     start = max(i for i, m in enumerate(agent.messages) if m["role"] == "user" and not m.get("_nudge"))
     return [m["content"] for m in agent.messages[start:] if m.get("_nudge")]
 
 
 def history_ok(messages):
-    """tool só logo depois do assistant com tool_calls (ou de outro tool) e toda chamada respondida."""
+    """A tool message follows assistant tool_calls (or another tool); every call has a result."""
     for prev, m in zip(messages, messages[1:]):
         if m["role"] == "tool" and not (prev["role"] == "tool" or prev.get("tool_calls")):
             return False
@@ -218,23 +218,23 @@ def history_ok(messages):
 
 
 def run_all():
-    # catálogo: versão, modelos com ferramentas, visão marcada
+    # Catalog: version, models with tool support, vision flag.
     prov, agent, log, got = make_agent()
     check("catalog_ok", got and got[0][0] and "Ollama 0.40.2" in got[0][1], got)
     check("catalog_rank", [v for _, v in prov.models()] == ["qwen3:8b", "qwen2.5:7b"], prov.models())
     check("vision_auto", prov.vision_model("qwen3:8b") == "gemma3:4b", prov.vision_model("qwen3:8b"))
 
-    # 1. ferramenta -> resposta final; sinais na ordem e histórico válido
+    # 1. Tool -> final answer; signals in order and valid history.
     Script.requests.clear()
-    Script.responses[:] = [tool_reply("run_python", {"code": "x = 1", "resumo": "teste"}),
-                           text_reply("Pronto: criei a peça.")]
-    agent.send("crie um cubo", model="qwen3:8b")
+    Script.responses[:] = [tool_reply("run_python", {"code": "x = 1", "resumo": "test"}),
+                           text_reply("Done: I created the part.")]
+    agent.send("create a cube", model="qwen3:8b")
     check("basic_ended", wait(ended(log)), log)
     kinds = [e[0] if e[0] != "start" else ("start:" + e[2]) for e in log]
     check("basic_sequence",
           kinds[:2] == ["start:run_python", "end"] and "break" in kinds and kinds[-3:] == ["start:view_screenshot", "end", "finished"],
           kinds)
-    check("basic_text", text_of(log) == "Pronto: criei a peça.", text_of(log))
+    check("basic_text", text_of(log) == "Done: I created the part.", text_of(log))
     roles = [m["role"] for m in agent.messages]
     check("basic_history", roles == ["system", "user", "assistant", "tool", "assistant"], roles)
     second = Script.requests[1]["messages"]
@@ -245,119 +245,119 @@ def run_all():
           and Script.requests[0]["think"] is False, Script.requests[0].get("options"))
     check("prefix_stable", Script.requests[0]["messages"][:2] == Script.requests[1]["messages"][:2])
 
-    # 2. JSON quebrado na chamada (erro do servidor) -> pede de novo e segue
+    # 2. Malformed call JSON (server error) -> request again and continue.
     log.clear()
     Script.responses[:] = [(500, [{"error": "error parsing tool call: raw='{\"code\": \"x'"}], 0),
                            tool_reply("run_python", {"code": "y = 2"}, "call_2"),
-                           text_reply("Feito.")]
-    agent.send("mais um", model="qwen3:8b")
+                           text_reply("Done.")]
+    agent.send("one more", model="qwen3:8b")
     wait(ended(log))
     check("badjson_retry", log[-1][0] == "finished" and agent.tools().calls[-1] == ("run_python", {"code": "y = 2"}), log)
     check("badjson_nudge", any(m.get("_nudge") for m in agent.messages))
 
-    # 3. chamada escrita como texto: executa e não aparece no chat
+    # 3. Tool call written as text: execute without displaying it in chat.
     log.clear()
     Script.responses[:] = [text_reply('<tool_call> {"name": "get_document", "arguments": {}} </tool_call>'),
-                           text_reply("O documento está vazio.")]
-    agent.send("o que tem aqui?", model="qwen3:8b")
+                           text_reply("The document is empty.")]
+    agent.send("what is here?", model="qwen3:8b")
     wait(ended(log))
     check("textcall_exec", agent.tools().calls[-1][0] == "get_document", agent.tools().calls[-1])
     check("textcall_hidden", "tool_call" not in text_of(log), text_of(log))
 
-    # 4. modelo mostra código em vez de chamar (caso real do qwen2.5:7b) -> roda como run_python,
-    #    e o bloco de código não aparece no chat, mesmo chegando aos pedaços
+    # 4. Model shows code instead of calling a tool (actual qwen2.5:7b case): execute as run_python;
+    # Hide the code block in chat, even when it arrives in chunks.
     log.clear()
-    shown = "Vou criar:\n```python\ncaixa = doc.addObject('Part::Box', 'Caixa')\n```\nPronto."
+    shown = "I will create:\n```python\ncaixa = doc.addObject('Part::Box', 'Caixa')\n```\nDone."
     Script.responses[:] = [(200, [line({"content": shown[i:i + 4]}) for i in range(0, len(shown), 4)]
                             + [line(done=True)], 0),
-                           text_reply("Criei a caixa.")]
-    agent.send("uma caixa", model="qwen3:8b")
+                           text_reply("I created the box.")]
+    agent.send("a box", model="qwen3:8b")
     wait(ended(log))
     last = agent.tools().calls[-1]
     check("code_block_autorun", last[0] == "run_python" and last[1]["code"] == "caixa = doc.addObject('Part::Box', 'Caixa')",
           last)
     check("code_block_hidden", "addObject" not in text_of(log) and "```" not in text_of(log)
-          and "Vou criar:" in text_of(log), text_of(log))
+          and "I will create:" in text_of(log), text_of(log))
 
-    # 5. modo Planejar bloqueia ferramenta que altera
+    # 5. Plan mode blocks mutating tools.
     log.clear()
     Script.responses[:] = [tool_reply("run_python", {"code": "z = 3"}, "call_5"), text_reply("Proposta: ...")]
     n_calls = len(agent.tools().calls)
-    agent.send("planeje", model="qwen3:8b", plan=True)
+    agent.send("plan it", model="qwen3:8b", plan=True)
     wait(ended(log))
     ends = [e for e in log if e[0] == "end"]
     check("plan_blocked", len(agent.tools().calls) == n_calls and ends and ends[0][2] is True, log)
-    check("plan_prompt", Script.requests[-2]["messages"][-1]["content"].startswith("[Modo Planejar]")
-          or any(m["content"].startswith("[Modo Planejar]") for m in Script.requests[-2]["messages"] if m["role"] == "user"))
+    check("plan_prompt", Script.requests[-2]["messages"][-1]["content"].startswith("[Plan mode]")
+          or any(m["content"].startswith("[Plan mode]") for m in Script.requests[-2]["messages"] if m["role"] == "user"))
 
-    # 6. limite de passos
+    # 6. Step limit.
     prov2, agent2, log2, _ = make_agent(max_steps=2)
     Script.responses[:] = [tool_reply("get_document", {}, f"c{i}") for i in range(2)]
     agent2.send("loop", model="qwen3:8b")
     wait(ended(log2))
-    check("max_steps", "Parei depois de 2 passos" in text_of(log2) and log2[-1][0] == "finished", log2)
+    check("max_steps", "Stopped after 2 steps" in text_of(log2) and log2[-1][0] == "finished", log2)
 
-    # 7. pensamento vira uma linha "Pensando" antes do texto
+    # 7. Reasoning becomes a "Thinking" row before the text.
     log.clear()
-    Script.responses[:] = [(200, [line({"thinking": "hmm "}), line({"thinking": "ok"}), line({"content": "Oi"}),
+    Script.responses[:] = [(200, [line({"thinking": "hmm "}), line({"thinking": "ok"}), line({"content": "Hello"}),
                                   line(done=True)], 0.01)]
-    agent.send("oi", model="qwen3:8b")
+    agent.send("hello", model="qwen3:8b")
     wait(ended(log))
     names = [e[2] for e in log if e[0] == "start"]
     check("thinking_row", names[:1] == ["thinking"] and agent.messages[-1].get("thinking") is None, log)
 
-    # 8. parar no meio do stream: sem "finished", servidor vê a desconexão, histórico fechado
+    # 8. Stop mid-stream: no "finished", server sees disconnection, history sealed.
     log.clear()
     Script.disconnects = 0
-    Script.responses[:] = [(200, [line({"content": "palavra "})] * 200 + [line(done=True)], 0.05)]
-    agent.send("texto longo", model="qwen3:8b")
+    Script.responses[:] = [(200, [line({"content":  "word "})] * 200 + [line(done=True)], 0.05)]
+    agent.send("long text", model="qwen3:8b")
     wait(lambda: any(e[0] == "text" for e in log))
     agent.stop()
     wait(lambda: Script.disconnects > 0, 5)
     APP.processEvents()
     check("stop_no_finished", not any(e[0] in ("finished", "failed") for e in log) and not agent.busy(), log[-3:])
     check("stop_server_disconnect", Script.disconnects > 0, Script.disconnects)
-    check("stop_history", agent.messages[-1]["role"] == "assistant" and "interrompido" in agent.messages[-1]["content"],
+    check("stop_history", agent.messages[-1]["role"] == "assistant" and "interrupted" in agent.messages[-1]["content"],
           agent.messages[-1])
 
-    # 9. parar com tool_calls pendentes: chamadas ganham resultado "não executado"
+    # 9. Stop with pending tool_calls: add "not executed" results.
     log.clear()
     Script.responses[:] = [(200, [line({"tool_calls": [
         {"id": "a", "function": {"name": "get_document", "arguments": {}}},
         {"id": "b", "function": {"name": "get_document", "arguments": {}}}]}), line(done=True)], 0)]
-    agent.send("duas", model="qwen3:8b")
+    agent.send("two", model="qwen3:8b")
     wait(lambda: any(e[0] == "start" for e in log))
     agent.stop()
     called = {c["id"] for m in agent.messages for c in m.get("tool_calls") or []}
     answered = {m["tool_call_id"] for m in agent.messages if m["role"] == "tool"}
     check("stop_pairs", called <= answered, (called, answered))
 
-    # 10. ponte de visão: gemma descreve, a descrição entra no pedido do modelo de ferramentas
+    # 10. Vision bridge: gemma describes the image; include the description in the tool model request.
     log.clear()
     img_path = os.path.join(HERE, "_tmp_img.png")
     img = QtGui.QImage(64, 48, QtGui.QImage.Format_RGB32)
     img.fill(QtGui.QColor("red"))
     img.save(img_path)
     Script.requests.clear()
-    Script.responses[:] = [(200, [{"message": {"role": "assistant", "content": "Um retângulo vermelho, 60 mm."}}], 0),
+    Script.responses[:] = [(200, [{"message": {"role": "assistant", "content": "A red rectangle, 60 mm."}}], 0),
                            text_reply("Entendi a imagem.")]
-    agent.send("veja", model="qwen3:8b", images=[img_path])
+    agent.send("look", model="qwen3:8b", images=[img_path])
     wait(ended(log))
     os.remove(img_path)
     check("vision_first_call", Script.requests[0]["model"] == "gemma3:4b" and Script.requests[0]["messages"][0]["images"],
           Script.requests[0].get("model"))
-    check("vision_injected", "retângulo vermelho" in Script.requests[1]["messages"][-1]["content"],
+    check("vision_injected", "red rectangle" in Script.requests[1]["messages"][-1]["content"],
           Script.requests[1]["messages"][-1]["content"][-200:])
     check("vision_row", any(e[0] == "start" and e[2] == "describe_image" for e in log), log)
 
-    # 11. servidor fora do ar
+    # 11. Server offline.
     prov3 = LC.LocalProvider(LC.Settings(store=dict(base_url="http://127.0.0.1:9", catalog=prov.settings()["catalog"])))
     agent3 = LC.LocalAgent(prov3, tools=FakeTools())
     fails = []
     agent3.failed.connect(fails.append)
-    agent3.send("oi", model="qwen3:8b")
+    agent3.send("hello", model="qwen3:8b")
     wait(lambda: fails)
-    check("server_down", fails and "não respondeu" in fails[0] and not agent3.busy(), fails)
+    check("server_down", fails and "did not respond" in fails[0] and not agent3.busy(), fails)
     cat3 = LC.Catalog(prov3)
     got3 = []
     cat3.ready.connect(lambda ok, msg: got3.append((ok, msg)))
@@ -365,159 +365,159 @@ def run_all():
     wait(lambda: got3)
     check("catalog_down", got3 and got3[0][0] is False, got3)
 
-    # 12. o mesmo código que falhou, repetido: roda só 1 vez, avisa na 2a e para na 3a
+    # 12. Repeat identical failed code: execute once, warn on the second attempt, stop on the third.
     log.clear()
-    Script.responses[:] = [tool_reply("run_python", {"code": "falha"}, f"r{i}") for i in range(3)]
+    Script.responses[:] = [tool_reply("run_python", {"code": "failure"}, f"r{i}") for i in range(3)]
     before = len(agent.tools().calls)
-    agent.send("repete", model="qwen3:8b")
+    agent.send("repeat", model="qwen3:8b")
     wait(ended(log))
-    executed = [c for c in agent.tools().calls[before:] if c[1].get("code") == "falha"]
-    check("repeat_guard", len(executed) == 1 and log[-1][0] == "failed" and "repetiu" in log[-1][1], log[-2:])
+    executed = [c for c in agent.tools().calls[before:] if c[1].get("code") == "failure"]
+    check("repeat_guard", len(executed) == 1 and log[-1][0] == "failed" and "repeated" in log[-1][1], log[-2:])
     sent_tool_msgs = [m["content"] for m in agent.messages if m["role"] == "tool"][-3:]
-    check("repeat_warning", "exatamente o mesmo código" in sent_tool_msgs[1], sent_tool_msgs)
+    check("repeat_warning", "exactly the same code" in sent_tool_msgs[1], sent_tool_msgs)
 
-    # 13. portão final: "pronto" com a peça quebrada -> um empurrão, o modelo corrige e aí termina
+    # 13. Final gate: "done" with a broken part -> nudge; the model fixes it and finishes.
     log.clear()
     FakeTools.problems = ""
-    FakeTools.effects = {"a = 1": "2 peças visíveis separadas (Cilindro, Furo)", "corte = 1": ""}
-    Script.responses[:] = [tool_reply("run_python", {"code": "a = 1"}, "g1"), text_reply("Pronto."),
-                           tool_reply("run_python", {"code": "corte = 1"}, "g2"), text_reply("Agora sim.")]
-    agent.send("cilindro com furo", model="qwen3:8b")
+    FakeTools.effects = {"a = 1": "2 separate visible parts (Cilindro, Furo)", "corte = 1": ""}
+    Script.responses[:] = [tool_reply("run_python", {"code": "a = 1"}, "g1"), text_reply("Done."),
+                           tool_reply("run_python", {"code": "corte = 1"}, "g2"), text_reply("Now it is correct.")]
+    agent.send("cylinder with a hole", model="qwen3:8b")
     wait(ended(log))
     nudges = [m["content"] for m in agent.messages if m.get("_nudge")]
     check("final_gate", log[-1][0] == "finished" and agent.tools().calls[-1][1] == {"code": "corte = 1"}
-          and any("2 peças visíveis" in n for n in nudges) and "Pronto." not in text_of(log), text_of(log))
+          and any("2 separate visible parts" in n for n in nudges) and "Done." not in text_of(log), text_of(log))
 
-    # 14. modelo diz "corrigi" sem executar (caso real do qwen2.5:7b): 2o aviso mais duro e,
-    #     se continuar quebrado, o painel avisa o usuário de verdade
+    # 14. Model claims "fixed" without execution (actual qwen2.5:7b case): stronger second warning;
+    # If the part remains broken, the panel warns the user.
     log.clear()
     FakeTools.problems = ""
-    FakeTools.effects = {"b = 1": "2 peças visíveis separadas (Cilindro, Furo)"}
-    Script.responses[:] = [tool_reply("run_python", {"code": "b = 1"}, "h1"), text_reply("Pronto."),
-                           text_reply("Corrigi."), text_reply("Corrigi de novo.")]
-    agent.send("cilindro com furo", model="qwen3:8b")
+    FakeTools.effects = {"b = 1": "2 separate visible parts (Cilindro, Furo)"}
+    Script.responses[:] = [tool_reply("run_python", {"code": "b = 1"}, "h1"), text_reply("Done."),
+                           text_reply("Fixed."), text_reply("Fixed it again.")]
+    agent.send("cylinder with a hole", model="qwen3:8b")
     wait(ended(log))
     nudges = turn_nudges(agent)
-    check("gate_again", any(n.startswith("Nada mudou") for n in nudges), nudges[-2:])
-    check("honest_note", "verificação automática" in text_of(log) and "2 peças visíveis" in text_of(log)
+    check("gate_again", any(n.startswith("Nothing changed") for n in nudges), nudges[-2:])
+    check("honest_note", "automatic check" in text_of(log) and "2 separate visible parts" in text_of(log)
           and log[-1][0] == "finished", text_of(log))
 
-    # 14b. C1: o modelo explica que as peças separadas são de propósito: aceita, sem ordem de "corrigir"
+    # 14b. C1: the model explains intentionally separate parts: accept without ordering a fix.
     log.clear()
     FakeTools.problems = ""
-    FakeTools.effects = {"tampa = 1": "2 peças visíveis separadas (Caixa, Tampa)"}
+    FakeTools.effects = {"tampa = 1": "2 separate visible parts (Caixa, Tampa)"}
     Script.requests.clear()
-    Script.responses[:] = [tool_reply("run_python", {"code": "tampa = 1"}, "t1"), text_reply("Pronto."),
-                           text_reply("A caixa e a tampa ficam separadas de propósito, para imprimir.")]
-    agent.send("uma caixa e uma tampa separadas para imprimir", model="qwen3:8b")
+    Script.responses[:] = [tool_reply("run_python", {"code": "tampa = 1"}, "t1"), text_reply("Done."),
+                           text_reply("The box and lid are intentionally separate for printing.")]
+    agent.send("a separate box and lid for printing", model="qwen3:8b")
     wait(ended(log))
     nudges = turn_nudges(agent)
     check("gate_accepts_intentional", log[-1][0] == "finished" and len(Script.requests) == 3
-          and len(nudges) == 1 and not any(n.startswith("Nada mudou") for n in nudges)
-          and "de propósito" in text_of(log), (nudges, len(Script.requests), text_of(log)))
+          and len(nudges) == 1 and not any(n.startswith("Nothing changed") for n in nudges)
+          and "intentionally" in text_of(log), (nudges, len(Script.requests), text_of(log)))
 
-    # 14c. C1: problema que já existia antes do turno não é cobrado do modelo
+    # 14c. C1: pre-existing problems are not the model's responsibility.
     log.clear()
-    FakeTools.problems = "Velho: forma inválida"
+    FakeTools.problems = "Old: invalid shape"
     FakeTools.effects = {}
     Script.requests.clear()
-    Script.responses[:] = [tool_reply("run_python", {"code": "furo = 1"}, "v1"), text_reply("Furo feito.")]
-    agent.send("faça um furo", model="qwen3:8b")
+    Script.responses[:] = [tool_reply("run_python", {"code": "furo = 1"}, "v1"), text_reply("Hole created.")]
+    agent.send("make a hole", model="qwen3:8b")
     wait(ended(log))
     check("gate_ignores_old_problems", log[-1][0] == "finished" and not turn_nudges(agent)
-          and len(Script.requests) == 2 and "Furo feito." in text_of(log), (turn_nudges(agent), text_of(log)))
-    # ...mas um problema novo no mesmo documento ainda é barrado
+          and len(Script.requests) == 2 and "Hole created." in text_of(log), (turn_nudges(agent), text_of(log)))
+    # But a new problem in the same document still triggers the gate.
     log.clear()
-    FakeTools.effects = {"quebra = 1": "Velho: forma inválida; Novo: forma inválida"}
-    Script.responses[:] = [tool_reply("run_python", {"code": "quebra = 1"}, "v2"), text_reply("Pronto."),
+    FakeTools.effects = {"quebra = 1": "Old: invalid shape; New: invalid shape"}
+    Script.responses[:] = [tool_reply("run_python", {"code": "quebra = 1"}, "v2"), text_reply("Done."),
                            tool_reply("run_python", {"code": "conserta = 1"}, "v3"), text_reply("Consertei.")]
-    FakeTools.effects["conserta = 1"] = "Velho: forma inválida"
-    agent.send("mude o furo", model="qwen3:8b")
+    FakeTools.effects["conserta = 1"] = "Old: invalid shape"
+    agent.send("change the hole", model="qwen3:8b")
     wait(ended(log))
     nudges = turn_nudges(agent)
-    check("gate_new_problem_only", log[-1][0] == "finished" and len(nudges) == 1 and "Novo:" in nudges[0]
-          and "Velho:" not in nudges[0], nudges)
+    check("gate_new_problem_only", log[-1][0] == "finished" and len(nudges) == 1 and "New:" in nudges[0]
+          and "Old:" not in nudges[0], nudges)
     FakeTools.problems, FakeTools.effects = "", {}
 
-    # 15. resposta cortada no limite de tamanho no meio da chamada (caso real do qwen3:8b com uma
-    #     peça grande): nada executado -> pede para fazer em etapas, o modelo obedece e termina
+    # 15. Response cut off mid-call by the length limit (actual qwen3:8b case with a large part):
+    # Nothing executed -> request smaller steps; the model follows the instruction and finishes.
     log.clear()
     cut_reply = (200, [line({"content": ""}), line(done=True, done_reason="length")], 0.01)
     Script.requests.clear()
     Script.responses[:] = [cut_reply, tool_reply("run_python", {"code": "etapa1 = 1"}, "k1"),
-                           text_reply("Pronto, em etapas.")]
-    agent.send("suporte grande com muitas partes", model="qwen3:8b")
+                           text_reply("Done, in steps.")]
+    agent.send("large bracket with many features", model="qwen3:8b")
     wait(ended(log))
     nudges = [m["content"] for m in agent.messages if m.get("_nudge")]
     check("too_long_nudge", log[-1][0] == "finished" and nudges and nudges[-1] == L.NUDGE_TOO_LONG
-          and agent.tools().calls[-1][1] == {"code": "etapa1 = 1"} and "etapas menores" in text_of(log),
+          and agent.tools().calls[-1][1] == {"code": "etapa1 = 1"} and "smaller steps" in text_of(log),
           (log[-3:], nudges[-1:]))
     check("too_long_sent", any(m.get("content") == L.NUDGE_TOO_LONG for m in Script.requests[1]["messages"]),
           [m["role"] for m in Script.requests[1]["messages"]])
 
-    # 15b. chamada vazada como texto no formato XML do qwen3.5, depois de um texto já mostrado:
-    #      executa e o XML nunca aparece no chat
+    # 15b. qwen3.5 XML tool call leaked as text after text already displayed:
+    # Execute it and never display the XML in chat.
     log.clear()
-    xml = ("Vou criar a placa.\n<tool_call>\n<function=run_python>\n<parameter=code>\nxml_placa = 2\n"
+    xml = ("I will create the plate.\n<tool_call>\n<function=run_python>\n<parameter=code>\nxml_placa = 2\n"
            "</parameter>\n</function>\n</tool_call>")
     pieces = [xml[i:i + 7] for i in range(0, len(xml), 7)]
     Script.responses[:] = [(200, [line({"content": c}) for c in pieces] + [line(done=True)], 0.005),
-                           text_reply("Placa criada.")]
+                           text_reply("Plate created.")]
     agent.send("placa", model="qwen3:8b")
     wait(ended(log))
     check("xml_text_call_runs", log[-1][0] == "finished" and agent.tools().calls[-1][1].get("code") == "xml_placa = 2",
           agent.tools().calls[-1:])
     check("xml_text_hidden", "<function" not in text_of(log) and "<tool_call>" not in text_of(log)
-          and "Vou criar a placa." in text_of(log), text_of(log))
+          and "I will create the plate." in text_of(log), text_of(log))
 
-    # 16. cortada 3 vezes seguidas: desiste com aviso (não fica em laço)
+    # 16. Three successive cutoffs: stop with a warning (do not loop).
     log.clear()
     Script.responses[:] = [cut_reply, cut_reply, cut_reply]
-    agent.send("outra peça enorme", model="qwen3:8b")
+    agent.send("another huge part", model="qwen3:8b")
     wait(ended(log))
-    check("too_long_gives_up", log[-1][0] == "finished" and "cortada" in text_of(log), text_of(log))
+    check("too_long_gives_up", log[-1][0] == "finished" and "cut off" in text_of(log), text_of(log))
 
-    # 18. C3: a chamada que falhou volta a ser aceita depois que o documento mudou (ex.: criou o
-    #     parâmetro que faltava); e o aviso de repetição cita o erro DAQUELA chamada
+    # 18. C3: accept a previously failed call after the document changes (e.g. a missing parameter
+    # was created); the repeated-call warning must quote THAT call's error.
     log.clear()
     before = len(agent.tools().calls)
-    Script.responses[:] = [tool_reply("run_python", {"code": "falha"}, "f1"),
+    Script.responses[:] = [tool_reply("run_python", {"code": "failure"}, "f1"),
                            tool_reply("set_parameter", {"nome": "furo_d", "valor": "4"}, "f2"),
-                           tool_reply("run_python", {"code": "falha"}, "f3"),
+                           tool_reply("run_python", {"code": "failure"}, "f3"),
                            text_reply("Desisti.")]
     agent.send("furo", model="qwen3:8b")
     wait(ended(log))
-    executed = [c for c in agent.tools().calls[before:] if c[1].get("code") == "falha"]
+    executed = [c for c in agent.tools().calls[before:] if c[1].get("code") == "failure"]
     check("retry_after_change", len(executed) == 2 and log[-1][0] == "finished", (executed, log[-2:]))
     log.clear()
-    Script.responses[:] = [tool_reply("run_python", {"code": "falha"}, "e1"),
-                           tool_reply("run_python", {"code": "falha2"}, "e2"),
-                           tool_reply("run_python", {"code": "falha"}, "e3"),
-                           text_reply("Fim.")]
-    agent.send("erros", model="qwen3:8b")
+    Script.responses[:] = [tool_reply("run_python", {"code": "failure"}, "e1"),
+                           tool_reply("run_python", {"code": "failure2"}, "e2"),
+                           tool_reply("run_python", {"code": "failure"}, "e3"),
+                           text_reply("End.")]
+    agent.send("errors", model="qwen3:8b")
     wait(ended(log))
     tool_msgs = [m["content"] for m in agent.messages if m["role"] == "tool"][-3:]
-    check("repeat_quotes_own_error", "exatamente o mesmo código" in tool_msgs[2] and "NameError" in tool_msgs[2]
+    check("repeat_quotes_own_error", "exactly the same code" in tool_msgs[2] and "NameError" in tool_msgs[2]
           and "TypeError" not in tool_msgs[2], tool_msgs)
 
-    # 19. D1: corte no meio de um texto normal não vira pedido de "etapas" (termina com o aviso)
+    # 19. D1: ordinary text cut off midway does not request smaller steps (finish with a warning).
     log.clear()
     Script.requests.clear()
-    prose = (200, [line({"content": "A peça tem uma base "}), line({"content": "larga e"}),
+    prose = (200, [line({"content": "The part has a base "}), line({"content": "wide and"}),
                    line(done=True, done_reason="length")], 0.01)
     Script.responses[:] = [prose]
-    agent.send("explique a peça", model="qwen3:8b")
+    agent.send("explain the part", model="qwen3:8b")
     wait(ended(log))
     check("cut_prose_no_nudge", log[-1][0] == "finished" and len(Script.requests) == 1 and not turn_nudges(agent)
-          and "cortada" in text_of(log), (turn_nudges(agent), text_of(log)))
+          and "cut off" in text_of(log), (turn_nudges(agent), text_of(log)))
 
-    # 20. D1: cortado só pensando -> pede para pensar menos e desliga o raciocínio no resto do turno
+    # 20. D1: reasoning-only cutoff -> request less reasoning and disable it for the rest of the turn.
     log.clear()
     Script.requests.clear()
     prov.store.save(think="on")
     thinking_cut = (200, [line({"thinking": "hmm " * 50}), line(done=True, done_reason="length")], 0.01)
-    Script.responses[:] = [thinking_cut, text_reply("Resposta direta.")]
-    agent.send("pense bem", model="qwen3:8b")
+    Script.responses[:] = [thinking_cut, text_reply("Direct answer.")]
+    agent.send("think carefully", model="qwen3:8b")
     wait(ended(log))
     prov.store.save(think="off")
     nudges = turn_nudges(agent)
@@ -525,28 +525,28 @@ def run_all():
           and Script.requests[0].get("think") is True and Script.requests[1].get("think") is False,
           (nudges, [r.get("think") for r in Script.requests]))
 
-    # 21. D5: o usuário pediu para VER o código: o bloco não roda e aparece no chat
+    # 21. D5: user asked to SEE code: display the block in chat without executing it.
     log.clear()
     before = len(agent.tools().calls)
-    code = "Aqui está:\n```python\nfor o in doc.Objects:\n    doc.removeObject(o.Name)\n```"
+    code = "Here it is:\n```python\nfor o in doc.Objects:\n    doc.removeObject(o.Name)\n```"
     Script.requests.clear()
     Script.responses[:] = [text_reply(code)]
-    agent.send("mostre o código Python para apagar todos os objetos", model="qwen3:8b")
+    agent.send("show the Python code to delete all objects", model="qwen3:8b")
     wait(ended(log))
     check("see_code_not_run", log[-1][0] == "finished" and len(agent.tools().calls) == before
           and "removeObject" in text_of(log) and len(Script.requests) == 1, (agent.tools().calls[before:], text_of(log)))
 
-    # 22. C22: chamada no formato do Llama 3.x (<function=nome>{json}</function>) executa com os argumentos
+    # 22. C22: Llama 3.x format (<function=name>{json}</function>) executes with arguments.
     log.clear()
     Script.responses[:] = [text_reply('<function=run_python>{"code": "llama = 1"}</function>'),
-                           text_reply("Feito com llama.")]
-    agent.send("placa llama", model="qwen3:8b")
+                           text_reply("Done with llama.")]
+    agent.send("llama plate", model="qwen3:8b")
     wait(ended(log))
     check("llama_text_call", agent.tools().calls[-1] == ("run_python", {"code": "llama = 1"})
           and "<function" not in text_of(log), agent.tools().calls[-1:])
 
-    # 23. C21: parar durante a ferramenta e mandar outro pedido antes de ela voltar: o pedido espera,
-    #     o resto da fila do turno parado não roda e o histórico continua válido
+    # 23. C21: stop during a tool and send a new request before it returns: defer the request,
+    # skip the stopped turn's remaining queue and keep history valid.
     log.clear()
     Script.requests.clear()
     before = len(agent.tools().calls)
@@ -555,33 +555,33 @@ def run_all():
     def reentrant():
         agent.stop()
         seen["busy_after_stop"] = agent.busy()
-        agent.send("novo pedido", model="qwen3:8b")
+        agent.send("new request", model="qwen3:8b")
         seen["busy_after_send"] = agent.busy()
         seen["requests_during_tool"] = len(Script.requests)
     FakeTools.during = reentrant
     Script.responses[:] = [(200, [line({"tool_calls": [
-        {"id": "q1", "function": {"name": "run_python", "arguments": {"code": "reentra"}}},
+        {"id": "q1", "function": {"name": "run_python", "arguments": {"code": "reenter"}}},
         {"id": "q2", "function": {"name": "run_python", "arguments": {"code": "nao_roda = 1"}}}]}),
-        line(done=True)], 0.01), text_reply("Novo turno ok.")]
-    agent.send("turno que vai parar", model="qwen3:8b")
+        line(done=True)], 0.01), text_reply("New turn OK.")]
+    agent.send("turn to be stopped", model="qwen3:8b")
     wait(lambda: any(e[0] == "finished" for e in log))
     wait(lambda: False, 0.3)
     codes = [c[1].get("code") for c in agent.tools().calls[before:]]
     users = [m["content"].split(L.CONTEXT_MARK)[-1] for m in agent.messages
              if m["role"] == "user" and not m.get("_nudge")]
     check("stop_in_tool_defers_send", seen.get("busy_after_send") is True and seen.get("requests_during_tool") == 1
-          and codes == ["reentra"] and users[-1] == "novo pedido" and len(Script.requests) == 2
-          and sum(e[0] == "finished" for e in log) == 1 and text_of(log).endswith("Novo turno ok."),
+          and codes == ["reenter"] and users[-1] == "new request" and len(Script.requests) == 2
+          and sum(e[0] == "finished" for e in log) == 1 and text_of(log).endswith("New turn OK."),
           (seen, codes, len(Script.requests), text_of(log)))
     check("stop_in_tool_history", history_ok(agent.messages)
-          and agent.messages[-1] == {"role": "assistant", "content": "Novo turno ok."},
+          and agent.messages[-1] == {"role": "assistant", "content": "New turn OK."},
           [(m["role"], (m.get("content") or "")[:30]) for m in agent.messages[-6:]])
 
-    # 23b. C17: chip "Ignorando": a seleção não vai no contexto da IA local (nem num envio adiado)
+    # 23b. C17: "Ignoring" chip: omit selection from local AI context (including a deferred send).
     FakeTools.selected = 'Pad "Pad" Face6'
     log.clear()
     Script.requests.clear()
-    Script.responses[:] = [text_reply("Com seleção."), text_reply("Sem seleção.")]
+    Script.responses[:] = [text_reply("With selection."), text_reply("Without selection.")]
     agent.send("use a face", model="qwen3:8b")
     wait(ended(log))
     with_sel = Script.requests[-1]["messages"][-1]["content"]
@@ -597,77 +597,77 @@ def run_all():
 
     def reentrant_ignored():
         agent.stop()
-        agent.send("pedido adiado", model="qwen3:8b", use_selection=False)
+        agent.send("deferred request", model="qwen3:8b", use_selection=False)
     FakeTools.during = reentrant_ignored
-    Script.responses[:] = [tool_reply("run_python", {"code": "reentra"}, "q3"), text_reply("Adiado ok.")]
-    agent.send("turno com seleção", model="qwen3:8b")
+    Script.responses[:] = [tool_reply("run_python", {"code": "reenter"}, "q3"), text_reply("Deferred request OK.")]
+    agent.send("turn with selection", model="qwen3:8b")
     wait(lambda: any(e[0] == "finished" for e in log))
     wait(lambda: False, 0.3)
     last = Script.requests[-1]["messages"][-1]["content"] if Script.requests else ""
-    check("selection_ignored_deferred", "pedido adiado" in last and "Face6" not in last
+    check("selection_ignored_deferred", "deferred request" in last and "Face6" not in last
           and "Face6" in Script.requests[0]["messages"][-1]["content"], last)
     FakeTools.selected = ""
 
-    # 24. C24: com "Liberar a memória" ligado o pré-aquecimento não recarrega o modelo
+    # 24. C24: "Free memory" enabled: prewarm does not reload the model.
     prov5, agent5, log5, _ = make_agent(unload_after=True)
     Script.requests.clear()
     agent5.prewarm("qwen3:8b")
     check("prewarm_respects_unload", not agent5.warm.busy() and not Script.requests, Script.requests)
 
-    # 25. C23: pré-aquecimento de OUTRO modelo não segura o envio (é abortado)
+    # 25. C23: prewarming ANOTHER model does not delay sending (abort prewarm).
     prov6, agent6, log6, _ = make_agent()
     Script.requests.clear()
     Script.responses[:] = [(200, [{"message": {"role": "assistant", "content": ""}, "done": True}], 3.0),
-                           text_reply("Oi do qwen2.5.")]
+                           text_reply("Hello from qwen2.5.")]
     agent6.prewarm("qwen3:8b")
     wait(lambda: len(Script.requests) == 1, 3)
     t0 = time.monotonic()
-    agent6.send("oi", model="qwen2.5:7b")
+    agent6.send("hello", model="qwen2.5:7b")
     wait(ended(log6))
     check("other_model_prewarm_aborted", log6[-1][0] == "finished" and time.monotonic() - t0 < 2.0
           and Script.requests[-1]["model"] == "qwen2.5:7b" and not agent6.warm.busy(),
           (time.monotonic() - t0, [r["model"] for r in Script.requests]))
 
-    # 26. C23: parar enquanto espera o pré-aquecimento do mesmo modelo aborta o pré-aquecimento
-    wait(lambda: False, 3.2)                       # o servidor termina o atraso do teste anterior
+    # 26. C23: stopping while waiting for this model's prewarm aborts prewarm.
+    wait(lambda: False, 3.2)                       # The server finishes the previous test's delay.
     log6.clear()
     Script.requests.clear()
     Script.responses[:] = [(200, [{"message": {"role": "assistant", "content": ""}, "done": True}], 3.0),
                            text_reply("Depois do stop.")]
     agent6.prewarm("qwen3:8b")
     wait(lambda: len(Script.requests) == 1, 3)
-    agent6.send("oi", model="qwen3:8b")
+    agent6.send("hello", model="qwen3:8b")
     waited = agent6._after_warm is not None
     agent6.stop()
     check("stop_aborts_prewarm", waited and not agent6.warm.busy() and agent6._after_warm is None
           and not agent6.busy(), (waited, agent6.warm.busy()))
     t0 = time.monotonic()
-    agent6.send("de novo", model="qwen3:8b")
+    agent6.send("again", model="qwen3:8b")
     wait(ended(log6))
     check("send_after_stop_no_wait", log6 and log6[-1][0] == "finished" and time.monotonic() - t0 < 2.0,
           (time.monotonic() - t0, log6[-2:]))
     wait(lambda: False, 3.2)
 
-    # 16b. "prometeu e não fez" (caso real do qwen3.5:9b): termina com "Agora vou criar..." sem chamar
-    #      ferramenta -> um empurrão; o modelo executa e termina
+    # 16b. "Promised but did not act" (actual qwen3.5:9b case): ends with "Now I will create..."
+    # without calling a tool -> one nudge; the model executes and finishes.
     log.clear()
-    Script.responses[:] = [text_reply("Caixa criada. Agora vou criar a abertura superior."),
+    Script.responses[:] = [text_reply("Box created. Now I will create the top opening."),
                            tool_reply("run_python", {"code": "abertura = 1"}, "p1"),
                            text_reply("Abertura feita.")]
-    agent.send("cesto oco", model="qwen3:8b")
+    agent.send("hollow basket", model="qwen3:8b")
     wait(ended(log))
     nudges = [m["content"] for m in agent.messages if m.get("_nudge")]
     check("promise_nudge", log[-1][0] == "finished" and L.NUDGE_DO_IT in nudges
           and agent.tools().calls[-1][1].get("code") == "abertura = 1", (log[-2:], nudges[-1:]))
-    # promete de novo depois do empurrão: não entra em laço (só 1 empurrão por pedido)
+    # Another promise after the nudge must not loop (only one nudge per request).
     log.clear()
-    Script.responses[:] = [text_reply("Agora vou criar a placa."), text_reply("Agora vou criar a placa mesmo.")]
+    Script.responses[:] = [text_reply("Now I will create the plate."), text_reply("Now I will create the plate.")]
     agent.send("placa", model="qwen3:8b")
     wait(ended(log))
     nudges = [m["content"] for m in agent.messages if m.get("_nudge")]
     check("promise_once", log[-1][0] == "finished" and nudges.count(L.NUDGE_DO_IT) == 2, nudges)
 
-    # 17. reset limpa o histórico
+    # 17. reset clears history.
     agent.reset()
     check("reset", agent.messages == [] and not agent.busy())
 

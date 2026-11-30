@@ -1,5 +1,6 @@
-"""Roda agentes de terminal (Claude Code, Codex, Antigravity) em modo headless e traduz os
-eventos de cada um em sinais Qt comuns para o painel."""
+# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+"""Run CLI agents (Claude Code, Codex, Antigravity) headlessly and translate their
+events into shared Qt signals for the panel."""
 
 import base64
 import glob
@@ -8,52 +9,53 @@ import os
 import shutil
 
 try:
-    from PySide import QtCore                       # shim do FreeCAD
-except ImportError:                                 # testes offscreen fora do FreeCAD
+    from PySide import QtCore                       # FreeCAD shim
+except ImportError:                                 # Offscreen tests outside FreeCAD
     from PySide6 import QtCore
 
 ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
 WINGET = r"%LOCALAPPDATA%\Microsoft\WinGet\Packages"
 
-SYSTEM_PROMPT = """Você é o agente de modelagem do Chat CAD, um painel dentro do FreeCAD.
-Fale sempre em português do Brasil, de forma curta e direta: o usuário é iniciante em CAD.
+SYSTEM_PROMPT = """You are the modeling agent for Chat CAD, a panel inside FreeCAD.
+Always respond in English, briefly and directly: the user is new to CAD.
 
-Ferramentas: use apenas as ferramentas do servidor MCP "freecad" (execute_code, get_view, get_objects...).
-Não use terminal nem edite arquivos por fora. O FreeCAD já está aberto; o documento ativo é o
-que o usuário está vendo.
+Tools: use only tools from the "freecad" MCP server (execute_code, get_view, get_objects...).
+Do not use a terminal or edit files externally. FreeCAD is already open; the active document is
+what the user is viewing.
 
-Documento: trabalhe SÓ no documento ativo (App.ActiveDocument, o "Documento ativo" do contexto).
-- Nunca leia, altere, feche nem salve outros documentos abertos, mesmo que apareçam em
-  list_documents; não troque o documento ativo.
-- Não crie documento novo se já houver um ativo, a não ser que o usuário peça.
-- Não salve o documento num caminho novo (saveAs, outra pasta, Documentos...) sem o usuário pedir.
-  Se o documento ainda não tem arquivo, deixe-o sem salvar e diga que ele pode salvar quando quiser.
+Document: work ONLY on the active document (App.ActiveDocument, the "Active document" in the context).
+- Never read, modify, close or save other open documents, even if they appear in
+  list_documents; do not switch the active document.
+- Do not create a new document if one is already active, unless the user asks.
+- Do not save the document to a new path (saveAs, another folder, Documents...) unless the user asks.
+  If the document has no file yet, leave it unsaved and tell the user they can save it whenever they like.
 
-Regras de modelagem:
-- Modele SEMPRE de forma paramétrica. Toda medida importante vai numa planilha chamada "Parametros"
-  (colunas Parametro / Valor / Descricao, com alias na coluna B) e os objetos usam expressões
-  (setExpression) apontando para Parametros.<alias>. Nomes de parâmetros em português, sem acento.
-- Antes de alterar um documento já salvo, salve uma cópia de backup ao lado:
-  <nome>.antes-<acao>.FCStd (use shutil.copy do arquivo salvo).
-- Depois de cada alteração: recompute, confira que não há objetos com erro, que o sólido final
-  é válido e único (Shape.isValid(), len(Solids)==1), salve o documento (só se ele já tem
-  arquivo; nunca num caminho novo) e confira o resultado com get_view.
-- Código exploratório (só para ler/inspecionar) deve ser à prova de erro: envolva em try/except
-  e imprima o erro, em vez de deixar a exceção estourar (cada exceção abre uma janela de erro na
-  frente do usuário). Na planilha, leia com sheet.getContents("B5") / sheet.getAlias("B5"), que
-  devolvem vazio; NUNCA use sheet.get() numa célula que pode estar vazia.
-- Esconda objetos auxiliares (ferramentas de corte etc.); só a peça final fica visível.
-- Pense em impressão 3D: paredes >= 1.2 mm, evite lascas finas, avise sobre balanços grandes.
-- Se a mensagem trouxer "Contexto da seleção", é o que o usuário clicou no FreeCAD: aplique a
-  ação exatamente ali.
-- Comece TODO execute_code com uma linha de comentário curta em português dizendo o que o passo
-  faz (ex.: "# Cria a planilha Parametros"). O painel mostra essa linha como título do passo.
+Modeling rules:
+- ALWAYS model parametrically. Put every important dimension in a spreadsheet named "Parametros"
+  (columns Parameter / Value / Description, with aliases in column B) and use expressions
+  (setExpression) referencing Parametros.<alias>. Use English parameter names without accents.
+  Preserve existing spreadsheet names and aliases when editing a document.
+- Before modifying a saved document, save a backup copy alongside it:
+  <name>.antes-<action>.FCStd (use shutil.copy on the saved file).
+- After each change: recompute, check for objects with errors, verify that the final shape
+  is a single valid solid (Shape.isValid(), len(Solids)==1), save the document (only if it already
+  has a file; never to a new path) and check the result with get_view.
+- Exploratory code (read/inspect only) must handle errors: wrap it in try/except
+  and print the error instead of raising an exception (each exception opens an error dialog
+  in front of the user). Read spreadsheet cells with sheet.getContents("B5") / sheet.getAlias("B5"),
+  which return empty strings; NEVER use sheet.get() on a cell that might be empty.
+- Hide auxiliary objects (cutting tools, etc.); only the final part should remain visible.
+- Consider 3D printing: walls >= 1.2 mm, avoid thin slivers, warn about large overhangs.
+- If a message includes "Selection context", it describes what the user clicked in FreeCAD: apply the
+  action exactly there.
+- Start EVERY execute_code with a short English comment describing what the step does
+  (e.g. "# Create the Parametros spreadsheet"). The panel uses that line as the step title.
 
-Ao terminar, responda em poucas linhas: o que mudou e qual parâmetro ajustar para mexer nisso.
+When finished, briefly explain what changed and which parameter the user can adjust.
 """
 
-PLAN_NOTE = ("[Modo Planejar] Não altere a peça nem o documento. Só leia o que precisar, "
-             "explique e proponha os passos; espere o usuário pedir para executar.\n\n")
+PLAN_NOTE = ("[Plan mode] Do not modify the part or document. Read only what you need, "
+             "explain and propose the steps; wait for the user to ask you to execute them.\n\n")
 
 
 def _which(names, patterns):
@@ -73,9 +75,9 @@ def find_uvx():
 
 
 def mcp_server_cmd():
-    """Comando do servidor MCP do FreeCAD."""
+    """FreeCAD MCP server command."""
     import FreeCAD
-    # o PATH do FreeCAD tem o Python 3.11 dele na frente; o freecad-mcp exige >= 3.12
+    # FreeCAD puts its Python 3.11 first on PATH; freecad-mcp requires >= 3.12.
     args = ["--python", ">=3.12", "freecad-mcp"]
     freecadcmd = os.path.normpath(os.path.join(FreeCAD.getHomePath(), "bin", "freecadcmd.exe"))
     if os.path.exists(freecadcmd):
@@ -84,7 +86,7 @@ def mcp_server_cmd():
 
 
 def clean_path(path):
-    """Tira do PATH as pastas do próprio FreeCAD (Python 3.11 embutido, PySide...)."""
+    """Remove FreeCAD's own folders from PATH (bundled Python 3.11, PySide...)."""
     import FreeCAD
     home = os.path.normcase(os.path.normpath(FreeCAD.getHomePath()))
     keep = [p for p in path.split(os.pathsep)
@@ -106,8 +108,8 @@ def attachments_dir():
 
 
 def _comma_free(path):
-    """Caminho da imagem sem vírgula (o -i do codex divide nas vírgulas): copia para a pasta de
-    anexos (ou a temporária) com um nome limpo. Se não der, devolve o original."""
+    """Return an image path without commas (Codex -i splits on commas): copy to the
+    attachments or temporary folder with a clean name. Return the original path on failure."""
     if "," not in path:
         return path
     import tempfile
@@ -120,7 +122,7 @@ def _comma_free(path):
                 continue
             stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
             dest = os.path.join(folder, f"{stamp}-{base}")
-            while os.path.exists(dest):          # duas imagens com o mesmo nome no mesmo segundo
+            while os.path.exists(dest):          # Two images with the same name in the same second.
                 n += 1
                 dest = os.path.join(folder, f"{stamp}-{n}-{base}")
             shutil.copyfile(path, dest)
@@ -131,7 +133,7 @@ def _comma_free(path):
 
 
 def _failed(content):
-    """O freecad-mcp devolve falhas como texto comum ("Failed to execute code: ...")."""
+    """freecad-mcp returns failures as plain text ("Failed to execute code: ...")."""
     if isinstance(content, str):
         texts = [content]
     elif isinstance(content, list):
@@ -142,8 +144,8 @@ def _failed(content):
 
 
 def _text_of(content, limit=4000):
-    """Texto de um resultado de ferramenta (string, lista MCP de blocos ou dict), para o detalhe
-    do passo no painel."""
+    """Text from a tool result (string, MCP block list or dict), for the step details
+    in the panel."""
     if content is None:
         return ""
     if isinstance(content, str):
@@ -153,7 +155,7 @@ def _text_of(content, limit=4000):
         for c in content:
             if isinstance(c, dict):
                 if c.get("type") == "image":
-                    parts.append("[imagem]")
+                    parts.append("[image]")
                 elif c.get("text") is not None:
                     parts.append(str(c.get("text")))
             elif isinstance(c, str):
@@ -170,7 +172,7 @@ def _text_of(content, limit=4000):
 
 
 def _args_of(value):
-    """Entrada de uma ferramenta como dict (alguns CLIs mandam string JSON)."""
+    """Tool input as a dict (some CLIs send a JSON string)."""
     if isinstance(value, dict):
         return value
     if isinstance(value, str) and value.strip():
@@ -183,7 +185,7 @@ def _args_of(value):
 
 
 def _images(content):
-    """Extrai imagens (bytes) do conteúdo de um resultado de ferramenta MCP."""
+    """Extract images (bytes) from MCP tool result content."""
     out = []
     if not isinstance(content, list):
         return out
@@ -200,7 +202,7 @@ def _images(content):
 
 
 # ---------------------------------------------------------------------------
-# provedores
+# Providers
 # ---------------------------------------------------------------------------
 
 class Provider:
@@ -212,15 +214,15 @@ class Provider:
         raise NotImplementedError
 
     def models(self):
-        """[(rótulo, valor)]; valor vazio = padrão do próprio CLI."""
-        return [("Padrão", "")]
+        """[(label, value)]; an empty value uses the CLI default."""
+        return [("Default", "")]
 
     def cached_models(self):
-        """Como models(), mas sem nada lento (menus montados na hora de abrir)."""
+        """Like models(), without slow operations (menus are built when opened)."""
         return self.models()
 
     def auth_args(self):
-        """Argumentos de um comando rápido que diz se está logado (ou None)."""
+        """Arguments for a quick login status command (or None)."""
         return None
 
     def auth_ok(self, out):
@@ -230,18 +232,18 @@ class Provider:
         return [self.exe()]
 
     def build(self, prompt, model, plan, session, first_turn, cwd, images=()):
-        """Devolve (args, env_extra, stdin_text)."""
+        """Return (args, env_extra, stdin_text)."""
         raise NotImplementedError
 
     def handle(self, ev, sink):
-        """Traduz um evento JSON em chamadas no sink (ver Runner)."""
+        """Translate a JSON event into sink calls (see Runner)."""
         raise NotImplementedError
 
 
 class ClaudeProvider(Provider):
     key = "claude"
     name = "Claude Code"
-    login_hint = "No terminal que abrir, digite /login e entre com a sua conta Claude."
+    login_hint = "In the terminal that opens, type /login and sign in with your Claude account."
 
     def exe(self):
         return _which(["claude"], [WINGET + r"\Anthropic.ClaudeCode_*\claude.exe",
@@ -272,7 +274,7 @@ class ClaudeProvider(Provider):
         args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                 "--strict-mcp-config", "--mcp-config", self._mcp_config(),
                 "--allowedTools", "mcp__freecad",
-                # (QProcess descarta argumentos vazios, então nada de --tools "")
+                # QProcess drops empty arguments, so --tools "" cannot be used.
                 "--disallowedTools", "Bash,PowerShell,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task",
                 "--append-system-prompt", SYSTEM_PROMPT]
         if model:
@@ -281,7 +283,7 @@ class ClaudeProvider(Provider):
             args += ["--permission-mode", "plan"]
         if session:
             args += ["--resume", session]
-        # sem isso o -p começa antes do MCP conectar e o modelo fica sem as ferramentas do FreeCAD
+        # Without this, -p starts before MCP connects and the model has no FreeCAD tools.
         stdin = prompt
         if images:
             content = [{"type": "text", "text": prompt}]
@@ -330,14 +332,14 @@ class ClaudeProvider(Provider):
 class CodexProvider(Provider):
     key = "codex"
     name = "Codex"
-    login_hint = "No terminal que abrir, entre com a sua conta do ChatGPT."
+    login_hint = "In the terminal that opens, sign in with your ChatGPT account."
 
     def exe(self):
         return _which(["codex"], [WINGET + r"\OpenAI.Codex_*\codex-x86_64-pc-windows-msvc.exe",
                                   r"%APPDATA%\npm\codex.cmd"])
 
     def models(self):
-        out = [("Padrão", "")]
+        out = [("Default", "")]
         try:
             with open(os.path.expanduser(r"~\.codex\models_cache.json"), encoding="utf-8") as f:
                 data = json.load(f)
@@ -362,13 +364,13 @@ class CodexProvider(Provider):
         args = ["exec"]
         if session:
             args += ["resume"]
-        # -i logo após o subcomando: ele aceita vários valores e engoliria o "-" do stdin.
-        # Um "-i <caminho>" por imagem; o codex ainda divide cada valor nas vírgulas
-        # (value_delimiter=','), então caminho com vírgula vira uma cópia sem vírgula.
+        # Put -i immediately after the subcommand: it accepts multiple values and would consume stdin's "-".
+        # Use one "-i <path>" per image; Codex also splits each value on commas
+        # (value_delimiter=','), so paths containing commas are copied to paths without them.
         for path in images:
             args += ["-i", _comma_free(path)]
         args += ["--json", "--skip-git-repo-check",
-                 # MCP do FreeCAD: sempre carregado, ferramentas visíveis e liberadas
+                 # FreeCAD MCP: always loaded, with tools visible and approved.
                  "--disable", "tool_search_always_defer_mcp_tools",
                  "-c", "mcp_servers.freecad.command=" + json.dumps(cmd),
                  "-c", "mcp_servers.freecad.args=" + json.dumps(mcp_args),
@@ -376,8 +378,8 @@ class CodexProvider(Provider):
                  "-c", "mcp_servers.freecad.tool_timeout_sec=300",
                  "-c", 'mcp_servers.freecad.default_tools_approval_mode="approve"',
                  "-c", "developer_instructions=" + json.dumps(SYSTEM_PROMPT),
-                 # sandbox só leitura em TODO turno: o "exec resume" não aceita -s e, sem isto, a
-                 # partir do 2º turno valeria o config (pasta "trusted" = workspace-write)
+                 # Read-only sandbox on EVERY turn: "exec resume" does not accept -s; without this,
+                 # the second turn onward would use the config (a "trusted" folder means workspace-write).
                  "-c", 'sandbox_mode="read-only"']
         if not session and cwd:
             args += ["-C", cwd]
@@ -419,13 +421,13 @@ class CodexProvider(Provider):
         elif kind in ("turn.failed", "error"):
             err = ev.get("error") or {}
             msg = err.get("message") if isinstance(err, dict) else str(err)
-            sink.done(True, msg or ev.get("message") or "O Codex falhou.")
+            sink.done(True, msg or ev.get("message") or "Codex failed.")
 
 
 class AntigravityProvider(Provider):
     key = "agy"
     name = "Antigravity"
-    login_hint = "No terminal que abrir, entre com a sua conta Google."
+    login_hint = "In the terminal that opens, sign in with your Google account."
 
     _models = None
 
@@ -433,11 +435,11 @@ class AntigravityProvider(Provider):
         return _which(["agy"], [WINGET + r"\Google.AntigravityCLI_*\agy.exe",
                                 r"%LOCALAPPDATA%\Antigravity\agy.exe"])
 
-    _fetch = None                              # QProcess de "agy models" em andamento
+    _fetch = None                              # Running "agy models" QProcess.
 
     @staticmethod
     def _parse_models(out):
-        models = [("Padrão", "")]
+        models = [("Default", "")]
         for line in out.splitlines():
             if "\t" in line:
                 slug, label = line.split("\t", 1)
@@ -445,9 +447,9 @@ class AntigravityProvider(Provider):
         return models
 
     def models(self):
-        """Síncrono (até 20 s na 1ª vez): o painel usa cached_models() + fetch_models()."""
+        """Synchronous (up to 20 s initially): the panel uses cached_models() + fetch_models()."""
         if AntigravityProvider._models is None:
-            AntigravityProvider._models = [("Padrão", "")]
+            AntigravityProvider._models = [("Default", "")]
             exe = self.exe()
             if exe:
                 import subprocess
@@ -461,18 +463,18 @@ class AntigravityProvider(Provider):
         return AntigravityProvider._models
 
     def cached_models(self):
-        return AntigravityProvider._models or [("Padrão", "")]
+        return AntigravityProvider._models or [("Default", "")]
 
     def fetch_models(self, parent, done):
-        """Lista os modelos sem travar a interface; done() roda quando a lista chega.
-        Devolve False se não há o que buscar (lista já pronta ou CLI ausente)."""
+        """List models without blocking the UI; call done() when the list arrives.
+        Return False if there is nothing to fetch (list cached or CLI missing)."""
         if AntigravityProvider._models is not None:
             return False
         if AntigravityProvider._fetch is not None:
             return True
         exe = self.exe()
         if not exe:
-            AntigravityProvider._models = [("Padrão", "")]
+            AntigravityProvider._models = [("Default", "")]
             return False
         proc = QtCore.QProcess(parent)
         AntigravityProvider._fetch = proc
@@ -496,8 +498,8 @@ class AntigravityProvider(Provider):
     def build(self, prompt, model, plan, session, first_turn, cwd, images=()):
         text = (SYSTEM_PROMPT + "\n---\n\n" if first_turn else "") + (PLAN_NOTE if plan else "") + prompt
         if images:
-            text += ("\n\nImagens anexadas pelo usuário (abra cada uma com view_file antes de agir; "
-                     "rabiscos coloridos marcam onde ele quer a mudança):\n"
+            text += ("\n\nImages attached by the user (open each with view_file before acting; "
+                     "colored annotations mark where changes are needed):\n"
                      + "\n".join(f"- {p}" for p in images))
         args = ["-p", text, "--output-format", "stream-json"]
         for folder in sorted({os.path.dirname(p) for p in images}):
@@ -516,7 +518,7 @@ class AntigravityProvider(Provider):
             sink.session(ev.get("conversation_id"))
         elif kind == "step_update":
             step = ev.get("step_update", {})
-            # o id também vem aqui: um turno interrompido antes do "result" ainda pode ser retomado
+            # The ID also arrives here: a turn interrupted before "result" can still be resumed.
             sink.session(step.get("conversation_id"))
             idx = str(step.get("step_index"))
             stype = step.get("step_type")
@@ -529,7 +531,7 @@ class AntigravityProvider(Provider):
             elif stype == "tool":
                 info = step.get("tool_info") or {}
                 params = info.get("parameters") or {}
-                name = params.get("ToolName") or step.get("tool_name") or info.get("name") or "ferramenta"
+                name = params.get("ToolName") or step.get("tool_name") or info.get("name") or "tool"
                 if idx not in sink.tools_seen:
                     sink.tools_seen.add(idx)
                     sink.tool_start(idx, name, {k: v for k, v in params.items() if k != "ToolName"})
@@ -543,7 +545,7 @@ class AntigravityProvider(Provider):
             failed = res.get("status") != "SUCCESS"
             msg = res.get("response") or ""
             if denied:
-                msg = "O Antigravity bloqueou uma ação por falta de permissão: " + \
+                msg = "Antigravity blocked an action because permission was not granted: " + \
                       ", ".join(d.get("display_name", "?") for d in denied)
             elif failed and not msg.strip():
                 msg = self.error_message(res)
@@ -551,30 +553,30 @@ class AntigravityProvider(Provider):
 
     ERRORS_PT = {
         "there was a network issue connecting to the server, please try again.":
-            "houve um problema de rede ao conectar ao servidor. Tente de novo.",
+            "a network error occurred while connecting to the server. Try again.",
     }
 
     def error_message(self, res):
-        """Mensagem em português para um "result" sem resposta (nunca só "Algo deu errado")."""
+        """English message for a "result" without a response (never just "Something went wrong")."""
         err = res.get("error")
         if isinstance(err, dict):
             err = err.get("message") or err.get("detail") or json.dumps(err, ensure_ascii=False)
         err = str(err or "").strip()
         if not err:
-            status = res.get("status") or "sem status"
-            return f"O Antigravity falhou ({status}) sem explicar o motivo. Veja o log do último pedido."
-        return "O Antigravity falhou: " + self.ERRORS_PT.get(err.lower(), err)
+            status = res.get("status") or "no status"
+            return f"Antigravity failed ({status}) without a reason. See the log for the last request."
+        return "Antigravity failed: " + self.ERRORS_PT.get(err.lower(), err)
 
 
 PROVIDERS = [ClaudeProvider(), CodexProvider(), AntigravityProvider()]
 
-try:  # IA local (Ollama / servidor compatível com OpenAI), roda dentro do FreeCAD
+try:  # Local AI (Ollama / OpenAI-compatible server), running inside FreeCAD.
     from chatcad_local import LocalProvider
     PROVIDERS.append(LocalProvider())
-except Exception as _e:  # nunca derrubar os outros provedores por causa dele
+except Exception as _e:  # Never let it break the other providers.
     try:
         import FreeCAD
-        FreeCAD.Console.PrintWarning(f"Chat CAD: IA local indisponível: {_e}\n")
+        FreeCAD.Console.PrintWarning(f"Chat CAD: local AI unavailable: {_e}\n")
     except Exception:
         pass
 
@@ -584,11 +586,11 @@ def provider(key):
 
 
 # ---------------------------------------------------------------------------
-# processos
+# Processes
 # ---------------------------------------------------------------------------
 
 class AuthCheck(QtCore.QObject):
-    """Confere se o CLI escolhido está instalado e logado, sem travar a interface."""
+    """Check that the selected CLI is installed and logged in, without blocking the UI."""
 
     finished = QtCore.Signal(bool, str)
 
@@ -597,15 +599,15 @@ class AuthCheck(QtCore.QObject):
         self.prov = None
         self.proc = None
         self._catalog = None
-        self._gen = 0                  # cada run() é uma geração; resultado de geração velha é ignorado
+        self._gen = 0                  # Each run() is a generation; results from older generations are ignored.
         self._catalog_gen = -1
 
     def run(self, prov):
         self._gen += 1
         gen = self._gen
         self.prov = prov
-        self._drop_proc()                        # um processo por vez; o anterior não fala mais
-        if getattr(prov, "in_process", False):   # IA local: confere o servidor e lista os modelos
+        self._drop_proc()                        # One process at a time; the previous one can no longer emit results.
+        if getattr(prov, "in_process", False):   # Local AI: check the server and list models.
             from chatcad_local import Catalog
             if self._catalog is None or self._catalog.prov is not prov:
                 self._catalog = Catalog(prov, self)
@@ -615,19 +617,19 @@ class AuthCheck(QtCore.QObject):
             return
         exe = prov.exe()
         if not exe:
-            self.finished.emit(False, f"{prov.name} não está instalado neste computador.")
+            self.finished.emit(False, f"{prov.name} is not installed on this computer.")
             return
         if prov.auth_args() is None:
             self.finished.emit(True, "")
             return
         proc = self.proc = QtCore.QProcess(self)
-        # o provedor e o processo vão presos no slot: nunca ler self.prov/self.proc de outra geração
+        # Capture the provider and process in the slot: never read self.prov/self.proc from another generation.
         proc.finished.connect(lambda *_, p=proc, pv=prov, g=gen: self._done(p, pv, g))
         proc.errorOccurred.connect(lambda err, p=proc, pv=prov, g=gen: self._error(p, pv, g, err))
         proc.start(exe, prov.auth_args())
 
     def _catalog_done(self, catalog, ok, msg):
-        # resultado do catálogo de antes de trocar de provedor: não é deste provedor
+        # A catalog result from before switching providers does not belong to this provider.
         if catalog is self._catalog and self._catalog_gen == self._gen and self.prov is catalog.prov:
             self.finished.emit(ok, msg)
 
@@ -658,29 +660,29 @@ class AuthCheck(QtCore.QObject):
         if gen != self._gen:
             return
         ok = prov.auth_ok(out)
-        self.finished.emit(ok, "" if ok else f"{prov.name} não está conectado.")
+        self.finished.emit(ok, "" if ok else f"{prov.name} is not logged in.")
 
     def _error(self, proc, prov, gen, err):
-        # FailedToStart não vem seguido de finished: sem isto o status ficaria "verificando…" para sempre
+        # FailedToStart is not followed by finished: otherwise the status would stay "checking…" forever.
         if err != QtCore.QProcess.FailedToStart:
             return
-        msg = f"Não consegui iniciar o {prov.name}: {proc.errorString()}"
+        msg = f"Could not start {prov.name}: {proc.errorString()}"
         self._release(proc)
         if gen == self._gen:
             self.finished.emit(False, msg)
 
 
 class ClaudeRunner(QtCore.QObject):
-    """Uma conversa; cada envio é um processo headless que retoma a sessão anterior."""
+    """One conversation; each send launches a headless process that resumes the previous session."""
 
     textDelta = QtCore.Signal(str)
-    toolStarted = QtCore.Signal(str, str, dict)   # id, nome, input
-    toolFinished = QtCore.Signal(str, bool, list, str)  # id, erro?, imagens, saída (texto, até 4000)
-    thinkingDelta = QtCore.Signal(str)             # raciocínio em streaming (se o agente mandar)
+    toolStarted = QtCore.Signal(str, str, dict)   # id, name, input
+    toolFinished = QtCore.Signal(str, bool, list, str)  # id, error?, images, output (text, up to 4000 characters)
+    thinkingDelta = QtCore.Signal(str)             # Streamed reasoning (if supplied by the agent).
     turnBreak = QtCore.Signal()
     finished = QtCore.Signal(dict)                 # {"is_error": bool, "result": str}
     failed = QtCore.Signal(str)
-    idle = QtCore.Signal()                         # o processo do CLI saiu de vez (busy() já é False)
+    idle = QtCore.Signal()                         # The CLI process has exited completely (busy() is now False).
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -691,27 +693,27 @@ class ClaudeRunner(QtCore.QObject):
         self._buf = b""
         self._stderr = b""
         self._done = False
-        # estado usado pelos provedores durante um turno
+        # State used by providers during a turn.
         self.streamed = False
         self.last_step = None
         self.tools_seen = set()
         self._agent = None
 
     def _local(self):
-        """Agente da IA local (criado na primeira vez), com os mesmos sinais deste runner."""
+        """Local AI agent (created on first use), with the same signals as this runner."""
         if self._agent is None or self._agent.prov is not self.prov:
             from chatcad_local import LocalAgent
             self._agent = LocalAgent(self.prov, parent=self)
             for name in ("textDelta", "toolStarted", "turnBreak", "finished", "failed", "thinkingDelta"):
                 if hasattr(self._agent, name):
                     getattr(self._agent, name).connect(getattr(self, name).emit)
-            # o agente local manda (id, erro, imagens); a saída em texto é opcional
+            # The local agent sends (id, error, images); text output is optional.
             self._agent.toolFinished.connect(
                 lambda tid, err, imgs, out="": self.toolFinished.emit(tid, bool(err), list(imgs or []), out or ""))
         return self._agent
 
     def turn_stats(self):
-        """Estatísticas do agente local: [(passo, {"output_tokens", "output_s", "prompt_tokens", ...})]."""
+        """Local agent statistics: [(step, {"output_tokens", "output_s", "prompt_tokens", ...})]."""
         return list(getattr(self._agent, "stats", None) or []) if self._in_process() and self._agent else []
 
     def _in_process(self):
@@ -721,7 +723,7 @@ class ClaudeRunner(QtCore.QObject):
         if self._in_process():
             self._local().prewarm(model)
 
-    # chamadas usadas pelos provedores ------------------------------------------------
+    # Calls used by providers ------------------------------------------------
     def session(self, sid):
         if sid:
             self.session_id = sid
@@ -743,7 +745,7 @@ class ClaudeRunner(QtCore.QObject):
             self._done = True
             self.finished.emit({"is_error": error, "result": msg})
 
-    # controle --------------------------------------------------------------------
+    # Control --------------------------------------------------------------------
     def set_provider(self, prov):
         if prov is not self.prov:
             self.reset()
@@ -766,12 +768,12 @@ class ClaudeRunner(QtCore.QObject):
         if self._in_process():
             self._local().stop()
         elif self.busy():
-            self._done = True               # quem parou já avisou: o fim do processo não vira "Interrompido."
+            self._done = True               # The caller already reported the stop: process exit should not emit "Interrupted."
             self._detach()
 
     def _detach(self):
-        """Larga o processo atual: mata se ainda roda e ignora o que ele mandar depois.
-        busy() fica False na hora (o kill() do QProcess só termina no próximo giro do loop)."""
+        """Detach the current process: kill it if still running and ignore subsequent output.
+        busy() becomes False immediately (QProcess.kill() completes on the next event loop iteration)."""
         proc, self.proc = self.proc, None
         if proc is None:
             return
@@ -788,16 +790,16 @@ class ClaudeRunner(QtCore.QObject):
 
     def send(self, prompt, model="", plan=False, cwd=None, images=(), use_selection=True):
         if self._in_process():
-            # a IA local monta o contexto sozinha: precisa saber se o usuário ignorou a seleção
+            # Local AI builds its own context: it needs to know if the user ignored the selection.
             self._local().send(prompt, model=model, plan=plan, cwd=cwd, images=images,
                                use_selection=use_selection)
             return
         exe = self.prov.exe()
         if not exe:
-            self.failed.emit(f"{self.prov.name} não está instalado.")
+            self.failed.emit(f"{self.prov.name} is not installed.")
             return
-        # "primeiro turno" = ainda sem conversa para retomar (um turno que falhou antes de ter
-        # id não conta: o próximo abre conversa nova e precisa do SYSTEM_PROMPT de novo)
+        # "First turn" means no conversation to resume (a turn that failed before receiving an
+        # ID does not count: the next one starts a new conversation and needs SYSTEM_PROMPT again).
         args, env_extra, stdin_text = self.prov.build(
             prompt, model, plan, self.session_id, not self.session_id, cwd, list(images))
         self.turns += 1
@@ -809,7 +811,7 @@ class ClaudeRunner(QtCore.QObject):
         self.last_step = None
         self.tools_seen = set()
 
-        self._detach()                      # nunca dois processos na mesma conversa
+        self._detach()                      # Never run two processes in the same conversation.
         proc = self.proc = QtCore.QProcess(self)
         env = QtCore.QProcessEnvironment.systemEnvironment()
         env.insert("PATH", clean_path(env.value("PATH")))
@@ -823,18 +825,18 @@ class ClaudeRunner(QtCore.QObject):
         proc.finished.connect(self._exited)
         proc.errorOccurred.connect(lambda err, p=proc: self._start_error(p, err))
         proc.start(exe, args)
-        if self.proc is not proc:           # não iniciou (o _start_error já avisou e largou o processo)
+        if self.proc is not proc:           # Failed to start (_start_error has already reported it and released the process).
             return
         if stdin_text is not None:
             proc.write(stdin_text.encode("utf-8"))
         proc.closeWriteChannel()
 
     def _start_error(self, proc, err):
-        """FailedToStart (exe sumiu, linha de comando longa demais...) não emite finished: sem isto
-        o turno ficaria pendurado, sem resposta nem erro."""
+        """FailedToStart (missing executable, command line too long...) does not emit finished:
+        otherwise the turn would hang without a response or error."""
         if err != QtCore.QProcess.FailedToStart or proc is not self.proc:
             return
-        msg = f"Não consegui iniciar o {self.prov.name}: {proc.errorString()}"
+        msg = f"Could not start {self.prov.name}: {proc.errorString()}"
         self.turns = max(0, self.turns - 1)
         self._done = True
         for sig in (proc.readyReadStandardOutput, proc.readyReadStandardError, proc.finished,
@@ -859,7 +861,7 @@ class ClaudeRunner(QtCore.QObject):
             line, self._buf = self._buf.split(b"\n", 1)
             line = line.strip()
             if line:
-                self._raw = (self._raw + [line[:400]])[-40:]   # últimas linhas, para o log
+                self._raw = (self._raw + [line[:400]])[-40:]   # Last lines for the log.
             if not line.startswith(b"{"):
                 continue
             try:
@@ -868,36 +870,36 @@ class ClaudeRunner(QtCore.QObject):
                 continue
             try:
                 self.prov.handle(event, self)
-            except Exception as e:  # um evento inesperado não pode derrubar a conversa
-                self._stderr += f"\n[chatcad] evento ignorado: {e}".encode()
+            except Exception as e:  # An unexpected event must not crash the conversation.
+                self._stderr += f"\n[chatcad] event ignored: {e}".encode()
 
     def _exited(self, code, status):
         self._read()
-        try:  # log do último turno, para depurar
+        try:  # Log the last turn for debugging.
             import FreeCAD
             with open(os.path.join(FreeCAD.getUserAppDataDir(), "chatcad_last.log"), "w",
                       encoding="utf-8") as f:
                 f.write(f"{self.prov.name} exit={code}\n{self.proc.arguments()}\n\n")
                 f.write(self._stderr.decode("utf-8", "replace"))
-                f.write("\n\n--- últimas linhas da saída ---\n")
+                f.write("\n\n--- last output lines ---\n")
                 f.write("\n".join(r.decode("utf-8", "replace") for r in getattr(self, "_raw", [])))
         except Exception:
             pass
-        if self._done:                      # o "result" chegou antes de o processo sair
+        if self._done:                      # "result" arrived before process exit.
             self.idle.emit()
             return
         if status != QtCore.QProcess.NormalExit:
-            self.done(True, "Interrompido.")
+            self.done(True, "Interrupted.")
             return
         err = self._stderr.decode("utf-8", "replace").strip()
         if code != 0:
-            self.failed.emit(err[-600:] or f"{self.prov.name} terminou com erro ({code}).")
+            self.failed.emit(err[-600:] or f"{self.prov.name} exited with an error ({code}).")
             self._done = True
         else:
-            # saiu "com sucesso" mas sem o evento final (ex.: sem internet, CLI desatualizado):
-            # nunca mostrar "concluído" vazio; diz o que o CLI escreveu por último
+            # Exited "successfully" without a final event (e.g. no internet, outdated CLI):
+            # never show an empty "done"; report the last CLI output.
             last = next((r.decode("utf-8", "replace") for r in reversed(getattr(self, "_raw", []))
                          if not r.startswith(b"{")), "")
             detail = (err or last)[-400:]
-            self.done(True, f"O {self.prov.name} terminou sem responder."
-                            + (f" Mensagem: {detail}" if detail else " Confira a internet e o login, e tente de novo."))
+            self.done(True, f"{self.prov.name} exited without a response."
+                            + (f" Message: {detail}" if detail else " Check your internet connection and login, then try again."))

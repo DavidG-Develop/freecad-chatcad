@@ -1,8 +1,8 @@
-"""Testes do chatcad_backend (AuthCheck, ClaudeRunner, montagem de argumentos dos CLIs) com
-executáveis falsos (um script Python que imprime linhas JSON), sem nenhum CLI de verdade.
-Rodar com o Python do FreeCAD (tem PySide6), sem abrir o FreeCAD:
-  set QT_QPA_PLATFORM=offscreen
-  "<FreeCAD>/bin/python.exe" -I tests/qt_test_backend.py
+# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+"""Test chatcad_backend (AuthCheck, ClaudeRunner, CLI arguments) with fake executables
+(a Python script that prints JSON lines), without any real CLI.
+Run with FreeCAD Python (includes PySide6), without launching FreeCAD:
+  QT_QPA_PLATFORM=offscreen "<FreeCAD Python>" -I tests/qt_test_backend.py
 """
 import os
 import shutil
@@ -25,7 +25,7 @@ RESULTS = []
 TMP = tempfile.mkdtemp(prefix="chatcad_backend_test_")
 MISSING_EXE = os.path.join(TMP, "nao_existe", "cli_inexistente.exe")
 
-# fora do FreeCAD: nada de import FreeCAD
+# Outside FreeCAD: do not import FreeCAD.
 B.clean_path = lambda path: path
 B.mcp_server_cmd = lambda: ("uvx", ["freecad-mcp"])
 B.attachments_dir = lambda: os.path.join(TMP, "anexos")
@@ -36,14 +36,14 @@ with open(FAKE, "w", encoding="utf-8") as f:
     f.write(r'''
 import json, sys, time
 mode = sys.argv[1]
-if mode.startswith("auth"):                 # auth <atraso> <logado 0/1>
+if mode.startswith("auth"):                 # auth <delay> <logged-in 0/1>
     time.sleep(float(sys.argv[2]))
     print(json.dumps({"loggedIn": sys.argv[3] == "1"}))
-elif mode == "turn":                        # turno que responde com sessão
+elif mode == "turn":                        # Turn returning a session.
     print(json.dumps({"type": "init", "session": "sess-1"}))
     print(json.dumps({"type": "result", "text": "ok"}))
-elif mode == "fail":                        # sai com erro antes de ter sessão
-    sys.stderr.write("nao logado\n")
+elif mode == "fail":                        # Exit with an error before receiving a session.
+    sys.stderr.write("not logged in\n")
     sys.exit(1)
 ''')
 
@@ -68,7 +68,7 @@ def pump(seconds):
 
 
 class FakeCli(B.Provider):
-    """Provedor de CLI falso: o "executável" é o Python rodando o fake_cli.py."""
+    """Fake CLI provider: the "executable" is Python running fake_cli.py."""
 
     def __init__(self, key, delay=0.0, logged=True, exe=None):
         self.key = self.name = key
@@ -100,8 +100,8 @@ class FakeCli(B.Provider):
 
 
 class NoAuth:
-    """Provedor sem auth_ok (como a IA local): nunca pode receber resultado de outro."""
-    key = name = "semauth"
+    """Provider without auth_ok (like local AI): must never receive another provider's result."""
+    key = name = "noauth"
 
     def exe(self):
         return sys.executable
@@ -120,33 +120,33 @@ def auth_log():
 # ---------------------------------------------------------------------------
 
 def test_auth_overlap():
-    # C13/C18: um check lento substituído por um rápido; o lento não pode emitir nada
-    slow = FakeCli("lento", delay=1.5, logged=False)
-    fast = FakeCli("rapido", delay=0.0, logged=True)
+    # C13/C18: replace a slow check with a fast one; the slow one must emit nothing.
+    slow = FakeCli("slow", delay=1.5, logged=False)
+    fast = FakeCli("fast", delay=0.0, logged=True)
     auth, log = auth_log()
     auth.run(slow)
     first_proc = auth.proc
     auth.run(fast)
-    check("auth: só o check atual responde", wait(lambda: log) and log == [(True, "")], log)
+    check("auth: only the current check responds", wait(lambda: log) and log == [(True, "")], log)
     pump(2.5)
-    check("auth: o check velho não emite depois", log == [(True, "")], log)
-    check("auth: o provedor velho nunca é consultado", slow.auth_calls == 0, slow.auth_calls)
-    check("auth: processo velho foi largado", auth.proc is None and first_proc is not auth.proc)
+    check("auth: the old check does not emit later", log == [(True, "")], log)
+    check("auth: the old provider is never queried", slow.auth_calls == 0, slow.auth_calls)
+    check("auth: old process detached", auth.proc is None and first_proc is not auth.proc)
 
 
 def test_auth_switch_to_provider_without_auth_ok():
-    # C18 (a): check de CLI em andamento e troca para um provedor sem auth_ok
-    slow = FakeCli("lento", delay=1.0)
+    # C18 (a): CLI check in progress, then switch to a provider without auth_ok.
+    slow = FakeCli("slow", delay=1.0)
     auth, log = auth_log()
     auth.run(slow)
     auth.run(NoAuth())
     pump(2.0)
-    check("auth: troca para provedor sem auth_ok não quebra nem mistura", log == [(True, "")], log)
-    check("auth: auth_ok do provedor trocado não roda", slow.auth_calls == 0, slow.auth_calls)
+    check("auth: switching to a provider without auth_ok does not fail or mix results", log == [(True, "")], log)
+    check("auth: replaced provider auth_ok is not called", slow.auth_calls == 0, slow.auth_calls)
 
 
 def test_auth_stale_catalog():
-    # C13/C18 (b): o catálogo da IA local termina depois de trocar para um CLI
+    # C13/C18 (b): local AI catalog completes after switching to a CLI.
     class FakeCatalog(QtCore.QObject):
         ready = QtCore.Signal(bool, str)
 
@@ -155,10 +155,10 @@ def test_auth_stale_catalog():
             self.prov = prov
 
         def refresh(self):
-            QtCore.QTimer.singleShot(400, self, lambda: self.ready.emit(True, "Ollama falso"))
+            QtCore.QTimer.singleShot(400, self, lambda: self.ready.emit(True, "Fake Ollama"))
 
     class FakeLocal:
-        key, name, in_process = "local", "IA local", True
+        key, name, in_process = "local", "Local AI", True
 
     real = sys.modules.get("chatcad_local")
     sys.modules["chatcad_local"] = types.SimpleNamespace(Catalog=FakeCatalog)
@@ -166,18 +166,18 @@ def test_auth_stale_catalog():
         local = FakeLocal()
         auth, log = auth_log()
         auth.run(local)
-        check("auth: catálogo local responde normalmente", wait(lambda: log) and log == [(True, "Ollama falso")], log)
+        check("auth: local catalog responds normally", wait(lambda: log) and log == [(True, "Fake Ollama")], log)
         log.clear()
         auth.run(local)
         auth.run(FakeCli("claude", delay=0.0, logged=False))
         wait(lambda: log)
         pump(1.0)
-        check("auth: catálogo velho não vira resultado do CLI",
-              log == [(False, "claude não está conectado.")], log)
+        check("auth: old catalog is not reported as a CLI result",
+              log == [(False, "claude is not logged in.")], log)
         log.clear()
-        auth.run(local)                       # voltou para a IA local: o mesmo catálogo vale de novo
-        check("auth: catálogo volta a valer ao voltar para a local",
-              wait(lambda: log) and log == [(True, "Ollama falso")], log)
+        auth.run(local)                       # Back to local AI: the same catalog is valid again.
+        check("auth: catalog becomes valid again after returning to local AI",
+              wait(lambda: log) and log == [(True, "Fake Ollama")], log)
     finally:
         if real is not None:
             sys.modules["chatcad_local"] = real
@@ -186,13 +186,13 @@ def test_auth_stale_catalog():
 
 
 def test_auth_failed_to_start():
-    # C15: FailedToStart no check não pode deixar "verificando…" para sempre
+    # C15: FailedToStart during checking must not leave "checking…" forever.
     auth, log = auth_log()
-    auth.run(FakeCli("quebrado", exe=MISSING_EXE))
+    auth.run(FakeCli("broken", exe=MISSING_EXE))
     ok = wait(lambda: log, 5.0)
-    check("auth: falha ao iniciar vira finished(False, ...)",
-          ok and log[0][0] is False and log[0][1].startswith("Não consegui iniciar o quebrado"), log)
-    check("auth: processo que não iniciou é largado", auth.proc is None)
+    check("auth: startup failure emits finished(False, ...)",
+          ok and log[0][0] is False and log[0][1].startswith("Could not start broken"), log)
+    check("auth: failed process is released", auth.proc is None)
 
 
 def runner_log(prov):
@@ -206,70 +206,70 @@ def runner_log(prov):
 
 
 def test_runner_failed_to_start():
-    # C15: processo do turno que não inicia => failed() em português, nada pendurado
-    prov = FakeCli("quebrado", exe=MISSING_EXE)
+    # C15: a turn process fails to start => failed() in English, no hanging request.
+    prov = FakeCli("broken", exe=MISSING_EXE)
     runner, log = runner_log(prov)
-    runner.send("oi")
+    runner.send("hello")
     ok = wait(lambda: log, 5.0)
-    check("runner: falha ao iniciar emite failed",
-          ok and log[0][0] == "failed" and log[0][1].startswith("Não consegui iniciar o quebrado"), log)
-    check("runner: não fica ocupado", not runner.busy())
-    check("runner: turno que não iniciou não conta", runner.turns == 0, runner.turns)
+    check("runner: startup failure emits failed",
+          ok and log[0][0] == "failed" and log[0][1].startswith("Could not start broken"), log)
+    check("runner: does not stay busy", not runner.busy())
+    check("runner: failed startup does not count as a turn", runner.turns == 0, runner.turns)
     pump(0.5)
-    check("runner: nenhum evento extra depois da falha", len(log) == 1, log)
+    check("runner: no extra events after failure", len(log) == 1, log)
 
 
 def test_runner_normal_turn_and_first_turn():
-    # sanidade do send() + C14: first_turn segue a falta de sessão, não o contador de turnos
-    prov = FakeCli("falso")
+    # Check send() + C14: first_turn depends on the absence of a session, not the turn counter.
+    prov = FakeCli("fake")
     runner, log = runner_log(prov)
     prov.mode = "fail"
-    runner.send("oi")
+    runner.send("hello")
     wait(lambda: any(e[0] == "failed" for e in log))
-    runner.send("de novo")
+    runner.send("again")
     wait(lambda: sum(e[0] == "failed" for e in log) >= 2)
-    check("runner: turno que falhou sem sessão => o próximo ainda é o primeiro",
+    check("runner: failure without a session => next turn is still the first",
           prov.first_turns == [True, True], prov.first_turns)
     prov.mode = "turn"
     log.clear()
-    runner.send("agora vai")
+    runner.send("try again now")
     ok = wait(lambda: any(e[0] == "idle" for e in log))
-    check("runner: turno normal termina com finished + idle",
+    check("runner: normal turn ends with finished + idle",
           ok and log[0] == ("finished", {"is_error": False, "result": "ok"}), log)
-    check("runner: sessão capturada", runner.session_id == "sess-1", runner.session_id)
-    runner.send("continua")
+    check("runner: session captured", runner.session_id == "sess-1", runner.session_id)
+    runner.send("continue")
     wait(lambda: sum(e[0] == "idle" for e in log) >= 2)
-    check("runner: com sessão não é mais o primeiro turno",
+    check("runner: with a session this is no longer the first turn",
           prov.first_turns == [True, True, True, False], prov.first_turns)
 
 
 def test_agy_session_from_step_update():
-    # C14: o id da conversa também vem no step_update
+    # C14: the conversation ID also arrives in step_update.
     runner = B.ClaudeRunner()
     B.AntigravityProvider().handle({"event": "step_update", "step_update": {
-        "conversation_id": "conv-9", "step_index": 0, "step_type": "agent_response", "text_delta": "Oi"}}, runner)
-    check("agy: step_update guarda o conversation_id", runner.session_id == "conv-9", runner.session_id)
-    args, _, _ = B.AntigravityProvider().build("faça", "", False, None, True, None)
-    check("agy: primeiro turno leva o SYSTEM_PROMPT", args[1].startswith(B.SYSTEM_PROMPT))
-    args, _, _ = B.AntigravityProvider().build("faça", "", False, "conv-9", False, None)
-    check("agy: turno retomado não repete o SYSTEM_PROMPT", not args[1].startswith(B.SYSTEM_PROMPT))
+        "conversation_id": "conv-9", "step_index": 0, "step_type": "agent_response", "text_delta": "Hello"}}, runner)
+    check("agy: step_update stores conversation_id", runner.session_id == "conv-9", runner.session_id)
+    args, _, _ = B.AntigravityProvider().build("do it", "", False, None, True, None)
+    check("agy: first turn includes SYSTEM_PROMPT", args[1].startswith(B.SYSTEM_PROMPT))
+    args, _, _ = B.AntigravityProvider().build("do it", "", False, "conv-9", False, None)
+    check("agy: resumed turn does not repeat SYSTEM_PROMPT", not args[1].startswith(B.SYSTEM_PROMPT))
 
 
 def test_codex_sandbox_every_turn():
-    # C32: sandbox só leitura também no "exec resume"
+    # C32: read-only sandbox also for "exec resume".
     codex = B.CodexProvider()
-    first, _, _ = codex.build("oi", "", False, None, True, TMP)
-    resumed, _, _ = codex.build("oi", "", False, "thread-1", False, TMP)
-    for label, args in (("1º turno", first), ("retomado", resumed)):
+    first, _, _ = codex.build("hello", "", False, None, True, TMP)
+    resumed, _, _ = codex.build("hello", "", False, "thread-1", False, TMP)
+    for label, args in (("first turn", first), ("resumed", resumed)):
         pairs = list(zip(args, args[1:]))
         check(f"codex: sandbox read-only no {label}", ("-c", 'sandbox_mode="read-only"') in pairs, args)
-        check(f"codex: sem -s no {label}", "-s" not in args, args)
-    check("codex: retomado termina com <sessão> -", resumed[-2:] == ["thread-1", "-"], resumed[-3:])
-    check("codex: -C só no 1º turno", "-C" in first and "-C" not in resumed)
+        check(f"codex: no -s in {label}", "-s" not in args, args)
+    check("codex: resumed turn ends with <session> -", resumed[-2:] == ["thread-1", "-"], resumed[-3:])
+    check("codex: -C only on the first turn", "-C" in first and "-C" not in resumed)
 
 
 def test_codex_images_with_commas():
-    # C33: cada imagem num par -i próprio; vírgula no caminho vira cópia sem vírgula
+    # C33: one -i pair per image; a path with commas becomes a copy without commas.
     folder = os.path.join(TMP, "fotos, junho")
     os.makedirs(folder, exist_ok=True)
     a = os.path.join(folder, "vista frontal, v2.png")
@@ -277,28 +277,28 @@ def test_codex_images_with_commas():
     for path, data in ((a, b"PNG-A"), (b, b"PNG-B")):
         with open(path, "wb") as f:
             f.write(data)
-    args, _, _ = B.CodexProvider().build("oi", "", False, None, True, None, [a, b])
+    args, _, _ = B.CodexProvider().build("hello", "", False, None, True, None, [a, b])
     values = [args[i + 1] for i, v in enumerate(args) if v == "-i"]
-    check("codex: um -i por imagem", len(values) == 2, values)
-    check("codex: nenhum valor de -i com vírgula", all("," not in v for v in values), values)
-    check("codex: caminho sem vírgula passa igual", values[1] == b, values)
+    check("codex: one -i per image", len(values) == 2, values)
+    check("codex: no -i values contain commas", all("," not in v for v in values), values)
+    check("codex: path without commas is unchanged", values[1] == b, values)
     try:
         with open(values[0], "rb") as f:
             same = f.read() == b"PNG-A"
     except OSError:
         same = False
-    check("codex: a cópia tem o mesmo conteúdo", same, values[0])
-    check("codex: cópia vai para a pasta de anexos",
+    check("codex: copy has the same content", same, values[0])
+    check("codex: copy goes to the attachments folder",
           os.path.dirname(values[0]) == B.attachments_dir(), values[0])
     again = B._comma_free(a)
-    check("codex: duas cópias no mesmo segundo não se sobrescrevem", again != values[0], (again, values[0]))
-    check("codex: -i logo depois do exec", args[:2] == ["exec", "-i"], args[:3])
+    check("codex: two copies in the same second do not overwrite each other", again != values[0], (again, values[0]))
+    check("codex: -i immediately follows exec", args[:2] == ["exec", "-i"], args[:3])
 
 
 def test_local_selection_flag():
-    # C17: o runner repassa ao agente local a escolha do chip "Ignorando" (a IA local monta o contexto)
+    # C17: the runner forwards the "Ignoring" chip choice to the local agent (local AI builds context).
     class FakeLocal:
-        key, name, in_process = "local", "IA local", True
+        key, name, in_process = "local", "Local AI", True
 
     calls = []
 
@@ -309,9 +309,9 @@ def test_local_selection_flag():
     runner = B.ClaudeRunner()
     runner.prov = FakeLocal()
     runner._local = lambda: FakeAgent()
-    runner.send("oi", model="m", use_selection=False)
-    runner.send("de novo", model="m")
-    check("runner: use_selection=False chega ao agente local",
+    runner.send("hello", model="m", use_selection=False)
+    runner.send("again", model="m")
+    check("runner: use_selection=False reaches the local agent",
           [kw.get("use_selection") for _, kw in calls] == [False, True], calls)
 
 

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<!-- Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu. -->
 <package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
   <name>Chat CAD</name>
   <description>AI agent side panel for FreeCAD: chat with Claude Code, Codex or Antigravity to model parametric parts, point at faces, and sketch on the 3D view.</description>
@@ -17,9 +18,9 @@
   <tag>chat</tag>
 
   <content>
-    <!-- Declarado como "workbench" só para o FreeCAD executar o InitGui.py: com package.xml, o
-         FreeCAD 1.x roda o InitGui.py apenas de conteúdos do tipo workbench. Sem <classname>, nenhuma
-         bancada nova é criada; o InitGui.py só instala o painel lateral. -->
+    <!-- Declared as a "workbench" so FreeCAD runs InitGui.py: with package.xml,
+         FreeCAD 1.x runs InitGui.py only for workbench content. Without <classname>, no
+         new workbench is created; InitGui.py only installs the side panel. -->
     <workbench>
       <name>Chat CAD</name>
       <subdirectory>./</subdirectory>

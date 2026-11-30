@@ -1,7 +1,7 @@
-"""Testes das ferramentas dentro do FreeCAD sem interface.
-Rodar (isolando a pasta de usuário do FreeCAD):
-  set FREECAD_USER_HOME=<pasta temporária>
-  freecadcmd -c "exec(open(r'<repo>/tests/fc_test_tools.py', encoding='utf-8').read())"
+# Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+"""Test tools inside FreeCAD without a GUI.
+Run with an isolated FreeCAD user folder:
+  FREECAD_USER_HOME=<temporary folder> freecadcmd -c "exec(open(r\'<repo>/tests/fc_test_tools.py\', encoding=\'utf-8\').read())"
 """
 import os
 import sys
@@ -26,7 +26,7 @@ def fresh():
     doc = App.newDocument("Teste")
     doc.UndoMode = 1
     tools = T.FreeCADTools()
-    tools.begin_turn("teste de ferramentas")
+    tools.begin_turn("tool test")
     return doc, tools
 
 
@@ -43,10 +43,10 @@ furos.Shapes = [furo1, furo2]
 peca = doc.addObject("Part::Cut", "Peca")
 peca.Base = placa
 peca.Tool = furos
-print("pronto")
+print("ready")
 '''
 
-# código real gerado pelo qwen3:8b (último passo aponta Base para ele mesmo)
+# Actual qwen3:8b output (the last step sets Base to the object itself).
 QWEN3_8B = '''param("largura", 60); param("profundidade", 40); param("altura", 4); param("furo_d", 4); param("distancia", 8)
 placa = doc.addObject("Part::Box", "Placa")
 liga(placa, Length="largura", Width="profundidade", Height="altura")
@@ -62,7 +62,7 @@ peca.Base = peca
 peca.Tool = furo2
 '''
 
-# código real gerado pelo qwen2.5:7b (usa os parâmetros como variáveis e sobrescreve Tool)
+# Actual qwen2.5:7b output (uses parameters as variables and overwrites Tool).
 QWEN25_7B = '''param('largura', 60); param('altura', 40); param('espessura', 4); param('furo_d', 4); param('distancia_furo', 8)
 suporte = doc.addObject('Part::Box', 'Suporte')
 suporte.Length = largura
@@ -88,18 +88,18 @@ peca.Tool = furo2
 
 
 def run_all():
-    # 1. código bom: paramétrico, sólido único, auxiliares ocultos
+    # 1. Valid code: parametric, single solid, hidden auxiliary objects.
     doc, t = fresh()
-    ok, text, _ = t.run_python(GOOD, "placa com furos")
+    ok, text, _ = t.run_python(GOOD, "plate with holes")
     check("good_ok", ok, text)
-    check("good_print", "pronto" in text, text)
-    check("good_single_solid", "sólido único válido" in text and "60.0 x 40.0 x 4.0" in text, text)
-    check("good_hidden", "Furo1" in text.split("Ocultei")[-1] and not doc.Placa.Visibility, text)
+    check("good_print", "ready" in text, text)
+    check("good_single_solid", "single valid solid" in text and "60.0 x 40.0 x 4.0" in text, text)
+    check("good_hidden", "Furo1" in text.split("Hidden")[-1] and not doc.Placa.Visibility, text)
     check("good_params", "largura=60 mm" in text, text)
     check("final_warnings_clean", t.final_warnings() == "", t.final_warnings())
     check("good_expr", doc.getObject("Furo2") and dict(doc.Furo2.ExpressionEngine).get(".Placement.Base.x") == "Parametros.largura - Parametros.margem",
           str(doc.Furo2.ExpressionEngine))
-    # 2. set_parameter muda a peça; Ctrl+Z (doc.undo) volta
+    # 2. set_parameter changes the part; Ctrl+Z (doc.undo) restores it.
     ok, text, _ = t.set_parameter("largura", "80 mm")
     check("setparam_ok", ok and abs(doc.Peca.Shape.BoundBox.XLength - 80) < 1e-6, text)
     check("setparam_hole_follows", abs(doc.Furo2.Placement.Base.x - 72) < 1e-6, str(doc.Furo2.Placement))
@@ -107,16 +107,16 @@ def run_all():
     doc.recompute()
     check("undo_restores", abs(doc.Peca.Shape.BoundBox.XLength - 60) < 1e-6, str(doc.Peca.Shape.BoundBox))
     check("undo_names", True, str(doc.UndoNames[:3]) + " / redo " + str(doc.RedoNames[:3]))
-    # 3. erro no meio do código: tudo desfeito
+    # 3. Error midway through code: roll everything back.
     n = len(doc.Objects)
-    ok, text, _ = t.run_python('a = doc.addObject("Part::Box", "Temp")\nprint("antes")\nx = 1 / 0\n')
-    check("runtime_error_reported", not ok and "ZeroDivisionError" in text and "linha 3" in text, text)
+    ok, text, _ = t.run_python('a = doc.addObject("Part::Box", "Temp")\nprint("before")\nx = 1 / 0\n')
+    check("runtime_error_reported", not ok and "ZeroDivisionError" in text and "line 3" in text, text)
     check("runtime_error_rollback", len(doc.Objects) == n and doc.getObject("Temp") is None, text)
-    check("runtime_error_output", "antes" in text, text)
-    # 4. erro de sintaxe
+    check("runtime_error_output", "before" in text, text)
+    # 4. Syntax error.
     ok, text, _ = t.run_python('x = (1,\nprint(x)\n')
     check("syntax_error", not ok and "SyntaxError" in text, text)
-    # 5. laço infinito
+    # 5. Infinite loop.
     import time as _t
     t2 = T.FreeCADTools(max_lines=200000)
     t2.begin_turn("laco")
@@ -125,24 +125,24 @@ def run_all():
     text += f" [{_t.monotonic() - t0:.2f}s]"
     check("timeout", not ok and "TimeoutError" in text, text)
     RESULTS.append(("timeout_text", True, text))
-    # 6. sys.exit não derruba o FreeCAD
+    # 6. sys.exit must not crash FreeCAD.
     ok, text, _ = t.run_python("import sys\nsys.exit(3)\n")
     check("sysexit_caught", not ok and "SystemExit" in text, text)
-    # 7. liga com nome inexistente
+    # 7. liga with an unknown name.
     ok, text, _ = t.run_python('liga(doc.Placa, Length="comprimento_total")')
     check("liga_unknown_name", not ok and "comprimento_total" in text and "param(" in text, text)
-    # 8. liga em propriedade que não existe
+    # 8. liga with a nonexistent property.
     ok, text, _ = t.run_python('liga(doc.Placa, Radius="largura")')
     check("liga_bad_prop", not ok and "Length" in text, text)
-    # 8b. erros reais do qwen3:8b: texto num Vector e Radius num Part::Fillet -> dica em português
+    # 8b. Actual qwen3:8b errors: text in a Vector and Radius on a Part::Fillet -> English hint.
     ok, text, _ = t.run_python('b = doc.addObject("Part::Box", "TmpB")\n'
                                'b.Placement.Base = App.Vector(0, "profundidade" + "espessura", 0)\n')
-    check("hint_vector_text", not ok and "Dica" in text and "liga(" in text and doc.getObject("TmpB") is None, text)
+    check("hint_vector_text", not ok and "Hint" in text and "liga(" in text and doc.getObject("TmpB") is None, text)
     ok, text, _ = t.run_python('b = doc.addObject("Part::Box", "TmpP")\nb.Placement = App.Vector(0, 37, 0)\n')
-    check("hint_placement_vector", not ok and "Dica" in text and "App.Placement(" in text, text)
+    check("hint_placement_vector", not ok and "Hint" in text and "App.Placement(" in text, text)
     ok, text, _ = t.run_python('f = doc.addObject("Part::Fillet", "TmpF")\nf.Radius = 10\n')
-    check("hint_fillet_radius", not ok and "Dica" in text and "f.Edges" in text, text)
-    # 8c. ajudantes de arredondamento: acha arestas pela posição e arredonda (cantos de cima de uma placa)
+    check("hint_fillet_radius", not ok and "Hint" in text and "f.Edges" in text, text)
+    # 8c. Fillet helpers: find edges by position and fillet the top corners of a plate.
     ok, text, _ = t.run_python(
         'pl = doc.addObject("Part::Box", "PlacaArr")\npl.Length = 60\npl.Width = 3\npl.Height = 95\n'
         'pl.Placement.Base = App.Vector(200, 37, 0)\ndoc.recompute()\n'
@@ -155,60 +155,60 @@ def run_all():
           and abs(arr.Shape.Volume - want) < 1e-3 and "arestas [" in text, (text, arr and arr.Shape.Volume, want))
     ok, text, _ = t.run_python('arredonda(doc.PlacaArr, 2, [999])\n')
     check("arredonda_bad_edges", not ok and "arestas de 1 a" in text, text)
-    # 9. alias com acento e espaço
+    # 9. Alias with accents and spaces.
     ok, text, _ = t.run_python('print(param("Diâmetro do pino", 3.5))')
     check("alias_normalized", ok and "Parametros.diametro_do_pino" in text, text)
-    # 9b. o modelo cria "diâmetro" e usa "diâmetro" no liga e no Python (caso real do qwen3:8b)
+    # 9b. The model creates and uses "diâmetro" in liga and Python (actual qwen3:8b case).
     ok, text, _ = t.run_python('param("diâmetro", 40)\ncil = doc.addObject("Part::Cylinder", "Cil")\n'
                                'liga(cil, Radius="diâmetro / 2", Height="espessura")\nprint(diâmetro)')
     check("accent_alias_in_liga", ok and dict(doc.Cil.ExpressionEngine).get("Radius") == "Parametros.diametro / 2"
           and "40" in text, text)
     ok, text, _ = t.run_python('liga(doc.Placa, Length="comprimento")')
-    check("nameerror_lists_params", not ok and "Parâmetros que existem" in text and "largura" in text, text)
+    check("nameerror_lists_params", not ok and "Existing parameters" in text and "largura" in text, text)
     check("good_no_cut_hint", not t.cut_hints(doc, {"Peca"}), t.cut_hints(doc, {"Peca"}))
-    # 9b2. furo fora do centro (caso real do qwen3:8b/qwen2.5:7b): sólido válido, mas com dica
+    # 9b2. Off-center hole (actual qwen3:8b/qwen2.5:7b case): valid solid, but give a hint.
     ok, text, _ = t.run_python('a = doc.addObject("Part::Cylinder", "Disco")\na.Radius = 20\na.Height = 15\n'
                                'b = doc.addObject("Part::Cylinder", "FuroX")\nb.Radius = 5\nb.Height = 15\n'
                                'b.Placement.Base = Vector(15, 7.5, 0)\nc = doc.addObject("Part::Cut", "Disco2")\n'
                                'c.Base = a\nc.Tool = b\n')
-    check("off_center_hint", ok and "FuroX sai para fora de Disco" in text, text)
+    check("off_center_hint", ok and "FuroX extends beyond Disco" in text, text)
     ok, text, _ = t.run_python('p = doc.addObject("Part::Box", "Chapa")\np.Length = 20\np.Width = 20\np.Height = 4\n'
                                'h = doc.addObject("Part::Cylinder", "FuroAlto")\nh.Radius = 3\nh.Height = 10\n'
                                'h.Placement.Base = Vector(10, 10, -3)\nk = doc.addObject("Part::Cut", "Chapa2")\n'
                                'k.Base = p\nk.Tool = h\n')
-    check("tall_tool_no_hint", ok and "sai para fora" not in text, text)
-    # 9c. código roda mas o recálculo quebra (caso real: MultiFuse com uma forma só) -> desfeito + dica
+    check("tall_tool_no_hint", ok and "extends beyond" not in text, text)
+    # 9c. Code runs but recompute fails (actual case: MultiFuse with one shape) -> rollback + hint.
     n = len(doc.Objects)
     ok, text, _ = t.run_python('f = doc.addObject("Part::Cylinder", "F")\nm = doc.addObject("Part::MultiFuse", "M")\n'
                                'm.Shapes = [f]\nc = doc.addObject("Part::Cut", "C")\nc.Base = doc.Placa\nc.Tool = m\n')
-    check("recompute_error_rollback", not ok and len(doc.Objects) == n and "Dica" in text and "Tool" in text, text)
-    # 9d. set_parameter que quebra a peça não é aplicado
+    check("recompute_error_rollback", not ok and len(doc.Objects) == n and "Hint" in text and "Tool" in text, text)
+    # 9d. A set_parameter value that breaks the part must not be applied.
     ok, text, _ = t.set_parameter("espessura", 0)
     check("setparam_breaks_rollback", not ok and abs(doc.Peca.Shape.BoundBox.ZLength - 4) < 1e-6, text)
-    # 10. get_document e detalhe com arestas numeradas
+    # 10. get_document and detail with numbered edges.
     info = t.document_text()
     check("get_document", "Parametros" in info and "Peca" in info and "Furo1" in info, info)
     detail = t.document_text("Peca")
-    check("get_document_detail", "Arestas" in detail and "Face1" in detail, detail[:400])
-    check("get_document_unknown", "não existe" in t.document_text("Nada"))
+    check("get_document_detail", "Edges" in detail and "Face1" in detail, detail[:400])
+    check("get_document_unknown", "does not exist" in t.document_text("Nada"))
 
-    # 11. código real do qwen3:8b (Base = ele mesmo)
+    # 11. Actual qwen3:8b output (Base = itself).
     doc, t = fresh()
     ok, text, _ = t.run_python(QWEN3_8B)
-    check("qwen3_selfref_detected", (not ok) or "ERRO" in text or "OBJETOS COM ERRO" in text, text)
+    check("qwen3_selfref_detected", (not ok) or "ERROR" in text or "OBJECTS WITH ERRORS" in text, text)
     RESULTS.append(("qwen3_selfref_text", True, text))
-    # 12. código real do qwen2.5:7b (variáveis + Tool sobrescrito): roda, mas a verificação acusa 2 peças
+    # 12. Actual qwen2.5:7b output (variables + overwritten Tool): runs, but verification flags 2 parts.
     doc, t = fresh()
     ok, text, _ = t.run_python(QWEN25_7B)
     check("qwen25_runs_with_vars", ok, text)
-    check("qwen25_two_parts_warned", "peças visíveis" in text, text)
-    check("final_warnings_flags_two_parts", "peças visíveis separadas" in t.final_warnings(), t.final_warnings())
-    # 13. documento sem undo: remove o que criou
+    check("qwen25_two_parts_warned", "visible parts" in text, text)
+    check("final_warnings_flags_two_parts", "separate visible parts" in t.final_warnings(), t.final_warnings())
+    # 13. Document without undo: remove created objects.
     doc, t = fresh()
     doc.UndoMode = 0
     ok, text, _ = t.run_python('doc.addObject("Part::Box", "B1")\nraise ValueError("x")\n')
     check("no_undo_fallback", not ok and doc.getObject("B1") is None, text)
-    # 14. sem documento aberto: cria "Peca"
+    # 14. No open document: create "Peca".
     for name in list(App.listDocuments()):
         App.closeDocument(name)
     t = T.FreeCADTools()
@@ -216,16 +216,16 @@ def run_all():
     ok, text, _ = t.run_python('param("lado", 20)\nc = doc.addObject("Part::Box", "Cubo")\n'
                                'liga(c, Length="lado", Width="lado", Height="lado")\n')
     check("auto_doc", ok and App.ActiveDocument.Name.startswith("Peca"), text)
-    # 15. backup do arquivo salvo antes da primeira mudança do turno
+    # 15. Back up a saved file before the first change of a turn.
     import tempfile
     folder = tempfile.mkdtemp()
     doc = App.ActiveDocument
     doc.saveAs(os.path.join(folder, "suporte.FCStd"))
-    t.begin_turn("Faça um furo de 5 mm no topo")
+    t.begin_turn("Make a 5 mm hole on top")
     ok, text, _ = t.set_parameter("lado", 25)
     files = sorted(os.listdir(folder))
     check("backup_created", any(f.startswith("suporte.antes-") for f in files), str(files))
-    check("end_turn_saves", "salvo" in t.end_turn(), str(files))
+    check("end_turn_saves", "saved" in t.end_turn(), str(files))
 
 
 def saved_doc(folder, name):
@@ -238,7 +238,7 @@ def saved_doc(folder, name):
 
 
 def t_namespace_rollback():
-    # C2: passo desfeito leva junto as variáveis; param() recusado não deixa o valor recusado
+    # C2: rolling back a step restores variables; a rejected param() must not leave the rejected value.
     doc, t = fresh()
     ok, text, _ = t.run_python(GOOD)
     ok, text, _ = t.run_python('extra = doc.addObject("Part::Box", "Extra")\nplaca = None\nx = 1 / 0\n')
@@ -246,7 +246,7 @@ def t_namespace_rollback():
     check("ns_rollback_rebind", t.ns.get("placa") is not None and t.ns["placa"].Name == "Placa", str(t.ns.get("placa")))
     ok, text, _ = t.set_parameter("espessura", 0)
     check("ns_rollback_setparam", not ok and t.ns.get("espessura") == 4, f"{t.ns.get('espessura')} {text}")
-    ok, text, _ = t.run_python('param("espessura", 0)\n')            # quebra no recálculo -> desfeito
+    ok, text, _ = t.run_python('param("espessura", 0)\n')            # Broken recompute -> rollback.
     check("ns_rollback_param_in_step", not ok and t.ns.get("espessura") == 4, f"{t.ns.get('espessura')} {text}")
     ok, text, _ = t.run_python("math = 5\n")
     ok, text, _ = t.run_python("print(math.pi)\n")
@@ -254,31 +254,34 @@ def t_namespace_rollback():
 
 
 def t_unit_aliases():
-    # C6: nomes que são unidades (h, m...) viram "<nome>_p" e continuam achados depois
+    # C6: unit names (h, m...) become "<name>_p" and can still be found afterward.
     doc, t = fresh()
     ok, text, _ = t.run_python('param("h", 20)\nc = doc.addObject("Part::Box", "CaixaH")\nliga(c, Height="h")\n')
     check("unit_alias_same_step", ok and dict(doc.CaixaH.ExpressionEngine).get("Height") == "Parametros.h_p", text)
     ok, text, _ = t.run_python('param("h", 25)\n')
     check("unit_alias_resend", ok and abs(doc.CaixaH.Height.Value - 25) < 1e-6, text)
     ok, text, _ = t.set_parameter("h", 30)
-    check("unit_alias_setparam", ok and "Atualizei" in text and abs(doc.CaixaH.Height.Value - 30) < 1e-6, text)
+    check("unit_alias_setparam", ok and "Updated" in text and abs(doc.CaixaH.Height.Value - 30) < 1e-6, text)
     t.run_python('param("m", 3)\n')
     q = t.qualify("2 m + m", doc)
     check("unit_word_after_number", q == "2 m + Parametros.m_p", q)
 
 
 def t_default_unit():
-    # C7: só palavra inteira vira ângulo
+    # C7: only whole words imply angles.
     got = {a: T.default_unit(a) for a in ("espessura_flange", "largura_retangulo", "lado_triangulo", "manga_d",
                                           "altura_degrau", "angulo", "angulo_dobra", "inclinacao", "ang", "rotacao_2")}
     want = {"espessura_flange": "mm", "largura_retangulo": "mm", "lado_triangulo": "mm", "manga_d": "mm",
             "altura_degrau": "mm", "angulo": "deg", "angulo_dobra": "deg", "inclinacao": "deg", "ang": "deg",
             "rotacao_2": "deg"}
     check("default_unit_tokens", got == want, str(got))
+    english = {"width": "mm", "flange_thickness": "mm", "angle": "deg", "rotation_2": "deg",
+               "inclination": "deg", "quantity": "", "count_holes": "", "number_rows": ""}
+    check("default_unit_english", {a: T.default_unit(a) for a in english} == english)
 
 
 def t_deadline():
-    # C8: `except Exception` não engole o limite; `except:` puro é pego pelo flag
+    # C8: `except Exception` must not swallow the limit; the flag detects a bare `except:`.
     t2 = T.FreeCADTools(max_lines=200000)
     t2.begin_turn("laco")
     fresh_doc = App.ActiveDocument
@@ -286,7 +289,7 @@ def t_deadline():
     check("timeout_not_caught_by_except_exception", not ok and "TimeoutError" in text, text)
     ok, text, _ = t2.run_python("for i in range(300000):\n    try:\n        x = i\n    except:\n        pass\n")
     check("timeout_bare_except_flagged", not ok and "TimeoutError" in text, text)
-    # C9: função definida num passo anterior também é rastreada
+    # C9: functions defined in earlier steps are traced too.
     ok, text, _ = t2.run_python("def gira(n):\n    i = 0\n    while i < n:\n        pass\n")
     ok2, text2, _ = t2.run_python("gira(4)\n")
     check("timeout_old_step_function", ok and not ok2 and "TimeoutError" in text2, text + " / " + text2)
@@ -294,35 +297,35 @@ def t_deadline():
 
 
 def t_backup_failure(folder):
-    # C10: backup que falha não derruba o passo
+    # C10: a failed backup must not abort the step.
     for n in list(App.listDocuments()):
         App.closeDocument(n)
     saved_doc(folder, "rofail")
     t = T.FreeCADTools()
-    t.begin_turn("furo no topo")
+    t.begin_turn("hole on top")
     orig = T.shutil.copy2
 
     def boom(*a, **k):
-        raise PermissionError(13, "Permissão negada")
+        raise PermissionError(13, "Permission denied")
     T.shutil.copy2 = boom
     try:
         ok, text, _ = t.run_python('doc.addObject("Part::Box", "Novo")\n')
     finally:
         T.shutil.copy2 = orig
-    check("backup_failure_not_fatal", ok and "backup não foi possível" in text and App.ActiveDocument.getObject("Novo"), text)
+    check("backup_failure_not_fatal", ok and "could not create backup" in text and App.ActiveDocument.getObject("Novo"), text)
 
 
 def t_pinned_doc(folder):
-    # C11: o turno fica no documento em que começou e salva só esse
+    # C11: the turn stays in its original document and saves only that document.
     for n in list(App.listDocuments()):
         App.closeDocument(n)
     a = saved_doc(folder, "agente")
-    b = saved_doc(folder, "usuario")
+    b = saved_doc(folder, "user")
     App.setActiveDocument("agente")
     t = T.FreeCADTools()
-    t.begin_turn("mais um bloco")
-    App.setActiveDocument("usuario")               # o usuário troca de aba enquanto o modelo pensa
-    b.addObject("Part::Box", "EdicaoDoUsuario")    # edição dele, não salva
+    t.begin_turn("one more box")
+    App.setActiveDocument("user")               # The user switches tabs while the model thinks.
+    b.addObject("Part::Box", "EdicaoDoUsuario")    # User edit: do not save.
     mb = os.path.getmtime(b.FileName)
     ok, text, _ = t.run_python('doc.addObject("Part::Box", "DoAgente")\n')
     check("pinned_doc_used", ok and a.getObject("DoAgente") and not b.getObject("DoAgente"), text)
@@ -330,7 +333,7 @@ def t_pinned_doc(folder):
     note = t.end_turn()
     check("end_turn_saves_turn_doc", "agente.FCStd" in note and os.path.getmtime(b.FileName) == mb
           and os.path.getmtime(a.FileName) != ma, note)
-    # C25: código que cria outro documento e falha: o documento some; com sucesso o diff é do doc do turno
+    # C25: code creates another document and fails: remove it; on success, diff the turn document.
     App.setActiveDocument("agente")
     ok, text, _ = t.run_python('d = App.newDocument("Suporte")\nd.addObject("Part::Box", "X")\nx = 1 / 0\n')
     check("abort_closes_created_doc", not ok and not any(n.startswith("Suporte") for n in App.listDocuments()), text)
@@ -341,7 +344,7 @@ def t_pinned_doc(folder):
 
 
 def t_no_undo():
-    # C26: undo desligado: o passo com erro é desfeito por inteiro (inclusive remoções e parâmetros)
+    # C26: undo disabled: roll back the entire failed step (including removals and parameters).
     doc, t = fresh()
     t.run_python(GOOD)
     doc.UndoMode = 0
@@ -354,12 +357,12 @@ def t_no_undo():
 
 
 def t_read_only(folder):
-    # C27: passo só de leitura não marca o turno como mudado nem deixa backup
+    # C27: a read-only step neither marks the turn changed nor leaves a backup.
     for n in list(App.listDocuments()):
         App.closeDocument(n)
     saved_doc(folder, "leitura")
     t = T.FreeCADTools()
-    t.begin_turn("qual o volume")
+    t.begin_turn("what is the volume")
     ok, text, _ = t.run_python("print(doc.Base0.Shape.Volume)\n")
     files = sorted(os.listdir(folder))
     check("read_only_not_changed", ok and not t.turn["changed"] and "1000" in text, text)
@@ -373,14 +376,14 @@ def t_read_only(folder):
 
 def t_param_units_precision():
     doc, t = fresh()
-    # C28: atualizar mantém a unidade que a célula já tinha
+    # C28: updates preserve the cell's existing unit.
     t.run_python('param("furos", 4, unidade="")\nparam("caimento", 30, unidade="deg")\n')
     t.set_parameter("furos", 6)
     t.set_parameter("caimento", 45)
     c1 = doc.Parametros.getContents(doc.Parametros.getCellFromAlias("furos"))
     c2 = doc.Parametros.getContents(doc.Parametros.getCellFromAlias("caimento"))
     check("update_keeps_unit", c1 in ("=6", "6") and c2 == "=45 deg", f"{c1} / {c2}")
-    # C29: precisão total
+    # C29: full precision.
     got = (T.cell_text(1250.125, "comprimento"), T.cell_text(40 / 3, "x"), T.cell_text(60.0, "x"),
            T.cell_text(1234567, "x"), t.qualify(31.41592653, doc))
     check("full_precision", got == ("=1250.125 mm", "=13.333333333333334 mm", "=60 mm", "=1234567 mm", "31.41592653"),
@@ -388,7 +391,7 @@ def t_param_units_precision():
 
 
 def t_user_sheet():
-    # C31: planilha do usuário com alias na coluna C (nome em A, unidade em B)
+    # C31: user spreadsheet with an alias in column C (name in A, unit in B).
     doc, t = fresh()
     sh = doc.addObject("Spreadsheet::Sheet", "Parametros")
     sh.set("A5", "largura")
@@ -396,7 +399,7 @@ def t_user_sheet():
     sh.set("C5", "=50 mm")
     sh.setAlias("C5", "largura")
     doc.recompute()
-    ok, text, _ = t.set_parameter("largura", 80, "largura da placa")
+    ok, text, _ = t.set_parameter("largura", 80, "plate width")
     check("user_sheet_value_kept", ok and sh.getContents("C5") == "=80 mm", sh.getContents("C5") + " " + text)
     ok, text, _ = t.run_python('b = doc.addObject("Part::Box", "B")\nliga(b, Length="largura")\n')
     check("user_sheet_liga", ok and abs(doc.B.Length.Value - 80) < 1e-6, text)
@@ -404,7 +407,7 @@ def t_user_sheet():
 
 
 def t_screenshot_animation():
-    # C30: animação desligada durante a foto e religada depois; câmera do usuário de volta
+    # C30: disable animation during capture, restore it afterward and restore the user's camera.
     log = []
 
     class View:
@@ -454,7 +457,7 @@ def t_screenshot_animation():
 
 
 def t_ignored_selection():
-    """C17: com o chip "Ignorando" a seleção não entra no contexto, no get_document nem em `sel`."""
+    """C17: with the "Ignoring" chip, omit selection from context, get_document and `sel`."""
     doc, tools = fresh()
     box = doc.addObject("Part::Box", "Caixa")
     doc.recompute()
