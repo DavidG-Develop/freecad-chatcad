@@ -4,6 +4,10 @@ Created 2026-11-30 for the English-first development phase. Original Chat CAD pr
 
 Modified 2026-11-30: this is the historical translation-phase report. The later [cross-platform development report](platform-development.md) records current process architecture, test counts and the fix for the Codex cache-path issue below. Current minimum FreeCAD is 1.1.4. Statements about unchanged architecture/metadata and issues left unchanged below describe the translation phase only.
 
+Modified 2026-11-30: see the [bundled bridge report](bundled-mcp.md) for the current Codex architecture and dependencies. Codex no longer requires the separate FreeCAD MCP addon or uvx.
+
+Modified 2026-12-01: corrected prompts that still instructed models to call the spreadsheet `Parametros` in explanations. New sheets keep the English **Parameters** display label; the stable internal `Parametros` name remains for expressions. The spreadsheet tooltip, missing-sheet status, README and UI examples now use English terminology. Existing documents and historical chat replies are not renamed or rewritten. Regression tests in `tests/test_english_display.py` check English defaults, legacy name/label/content preservation and English readout text with mock FreeCAD objects. Runtime FreeCAD testing remains unavailable to the agent.
+
 ## Scope
 
 Translated addon-owned UI labels, accessibility names, dialogs, tooltips, settings, notifications, console/log output, CLI and local-agent instructions, vision instructions, error hints, Python comments/docstrings, test prose and installation/documentation text. New parameter names and example prompts use English. No localization framework, provider, dependency or architectural change was introduced.

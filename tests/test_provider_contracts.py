@@ -1,5 +1,6 @@
 # Created 2026-11-30: pure command-contract tests. Original Chat CAD by Vittuu; LGPL-2.1.
 # Modified 2026-11-30: Docker Codex uses the same provider and safety/session protocol.
+# Modified 2026-11-30: bundled adapter commands in native, Docker and host scopes.
 """Inspect actual provider builders without importing Qt or contacting an AI service."""
 import ast
 import base64
@@ -37,10 +38,11 @@ class ProviderContracts(unittest.TestCase):
         nodes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name in classes
                  or isinstance(n, ast.FunctionDef) and n.name in functions
                  or isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in
-                    ("SYSTEM_PROMPT", "PLAN_NOTE") for t in n.targets)]
+                    ("SYSTEM_PROMPT", "PLAN_NOTE", "CODEX_BRIDGE_NOTE") for t in n.targets)]
+        self.mcp = ('python3', ['-c', (info.addon_dir / 'chatcad_mcp.py').read_text(), '/private/bridge.json'])
         self.ns = {"os": os, "json": json, "base64": base64, "shutil": shutil,
                    "Platform": types.SimpleNamespace(service=lambda: self.svc),
-                   "mcp_server_cmd": self.svc.mcp_command,
+                   "mcp_server_cmd": lambda key='claude': self.mcp if key == 'codex' else self.svc.mcp_command(key),
                    "attachments_dir": lambda: str(self.home)}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "<actual provider definitions>", "exec"), self.ns)
 
@@ -55,7 +57,8 @@ class ProviderContracts(unittest.TestCase):
         self.assertIn('sandbox_mode="read-only"', resumed)
         self.assertIn('mcp_servers.freecad.default_tools_approval_mode="approve"', first)
         self.assertTrue(any("127.0.0.1" in arg for arg in first))
-        self.assertTrue(any("--offline" in arg for arg in first))
+        self.assertFalse(any("--offline" in arg for arg in first))
+        self.assertIn('mcp_servers.freecad.command="python3"', first)
         self.assertEqual((stdin, extra), ("make a box", {}))
 
     def test_claude_unique_config_and_stdin_preserve_permissions(self):
@@ -85,16 +88,16 @@ class ProviderContracts(unittest.TestCase):
         self.svc.preferences["allow_host"] = True
         self.svc._host_env = {"HOME": "/home/host", "PATH": "/usr/bin"}
         codex = P.Executable("/home/host/bin/codex", "host", "codex")
-        uvx = P.Executable("/home/host/bin/uvx", "host", "uvx")
+        python = P.Executable("/home/host/bin/python3", "host", "python")
         self.svc._resolved[("codex", "auto")] = codex
-        self.svc._resolved[("uvx", "host")] = uvx
-        cmd, args = self.svc.mcp_command("codex")
-        self.assertEqual(cmd, uvx.path)
+        self.svc._resolved[("python", "host")] = python
+        cmd, args = self.svc.execution('codex').bundled_mcp('/home/host/private/bridge.json')
+        self.assertEqual(cmd, python.path)
         self.assertNotIn("flatpak-spawn", cmd)
         self.assertNotIn("--freecadcmd", args)
         self.svc.info = dataclasses.replace(self.svc.info, network_shared=False)
         with self.assertRaisesRegex(P.PlatformError, "shared loopback"):
-            self.svc.mcp_command("codex")
+            self.svc.execution('codex').bundled_mcp('/home/host/private/bridge.json')
 
     def test_cached_models_load_from_codex_home(self):
         self.svc.env["CODEX_HOME"] = str(self.home / "Codex Profile")
@@ -124,7 +127,7 @@ class ProviderContracts(unittest.TestCase):
         shared = self.home / 'Docker shared, ü'
         shared.mkdir()
         self.svc.preferences['codex_execution'] = {'environment': 'docker', 'shared_workspace': str(shared),
-                                                 'codex': 'container-codex', 'uvx': 'container-uvx'}
+                                                 'codex': 'container-codex', 'python': 'container-python', 'uvx': 'unused-legacy-uvx'}
         self.svc.invalidate()
         env = self.svc.execution('codex')
         source = self.home / 'outside, image ü.png'
@@ -132,12 +135,13 @@ class ProviderContracts(unittest.TestCase):
         inv = env.new_invocation('/outside/document folder', [source])
         self.addCleanup(inv.close)
         codex = self.ns['CodexProvider']()
-        first, extra, prompt = codex.build('part', 'chosen-model', True, None, True, inv.cwd, inv.images)
-        resumed, _, _ = codex.build('continue', '', False, 'thread-id', False, inv.cwd)
+        mcp = env.bundled_mcp('/workspace/private/bridge.json')
+        first, extra, prompt = codex.build('part', 'chosen-model', True, None, True, inv.cwd, inv.images, mcp=mcp)
+        resumed, _, _ = codex.build('continue', '', False, 'thread-id', False, inv.cwd, mcp=mcp)
         self.assertEqual(codex.exe(), 'container-codex')
         self.assertEqual(first[first.index('-C') + 1], '/workspace')
         self.assertEqual(first[first.index('-i') + 1], inv.images[0])
-        self.assertIn('mcp_servers.freecad.command="container-uvx"', first)
+        self.assertIn('mcp_servers.freecad.command="container-python"', first)
         self.assertIn('sandbox_mode="read-only"', first)
         self.assertIn('sandbox_mode="read-only"', resumed)
         self.assertEqual(resumed[:2], ['exec', 'resume'])

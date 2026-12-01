@@ -1,4 +1,5 @@
 # Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-12-01: English spreadsheet terminology in prompts and tool descriptions.
 """Pure components (no Qt or FreeCAD) of the local AI provider: prompts, tools, stream parsing
 (Ollama NDJSON and OpenAI SSE), argument repair and history management.
 Testable with any Python 3.9+ (python -m unittest tests.test_llm)."""
@@ -18,11 +19,12 @@ Workflow:
 1. To create or modify a part, call run_python. Never show code to the user. For a part with multiple features, build in steps, one run_python call per step with at most 40 lines (objects and variables persist between calls).
 2. Read the result. If it contains ERROR, correct the problem and call again (the failed step has already been undone).
 3. To change only an existing dimension, use set_parameter.
-4. At the end, explain in 1 to 3 lines what changed and which parameter in the Parametros spreadsheet to adjust (do not mention tool names).
+4. At the end, explain in 1 to 3 lines what changed and which parameter in the Parameters spreadsheet to adjust (do not mention tool names).
 
 Rules:
 - Always work parametrically: create each dimension with param("name", value) and bind it to properties with liga(object, Property="expression"). In liga, x=, y=, z= position the object and angulo= rotates it in degrees about Z.
 - Use lowercase English parameter names without accents (width, hole_d). Dimensions are in mm. Preserve existing spreadsheet names and aliases when editing a document.
+- Use English labels and descriptions for new objects. In explanations, call the spreadsheet "Parameters".
 - Already available: App, Part, Vector, math, doc (active document), param, liga, sel (user selection).
 - Give each new object its own name; never use the same object as both Base and Tool.
 - The system automatically recomputes, checks the solid, hides auxiliary objects and makes backups.
@@ -123,7 +125,7 @@ _GET_DOCUMENT = {"type": "function", "function": {
 
 _SET_PARAMETER = {"type": "function", "function": {
     "name": "set_parameter",
-    "description": "Change (or create) a dimension in the Parametros spreadsheet and recompute the part.",
+    "description": "Change (or create) a dimension in the Parameters spreadsheet and recompute the part.",
     "parameters": {"type": "object", "properties": {
         "nome": {"type": "string", "description": "Parameter alias, e.g. width"},
         "valor": {"type": "string", "description": "New value, e.g. '45 mm', '30 deg' or '6'"},

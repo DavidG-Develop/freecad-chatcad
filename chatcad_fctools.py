@@ -1,4 +1,6 @@
 # Modified 2026-11-30: English-first translation and compatibility updates; original project by Vittuu.
+# Modified 2026-11-30: cooperative cancellation for bundled MCP tool transactions.
+# Modified 2026-12-01: English spreadsheet status text; preserve document identifiers.
 """Local provider tools, executed directly inside FreeCAD (UI thread).
 No MCP: the model calls run_python / get_document / set_parameter / view_screenshot and the
 panel executes them here. Also works in freecadcmd (headless) for tests."""
@@ -28,7 +30,7 @@ except ImportError:
 
 import chatcad_llm as L
 
-SHEET = "Parametros"
+SHEET = "Parametros"  # Stable internal Name for existing expressions; new display Label is Parameters.
 CODE_TIMEOUT = 120         # Seconds; applies to Python loops only, cannot interrupt a long OCC operation.
 MAX_LINES = 3_000_000      # Agent Python lines per step (~2-5 seconds in a pure loop).
 DIM_PROPS = ("Length", "Width", "Height", "Radius", "Radius1", "Radius2", "Angle", "Size",
@@ -179,7 +181,7 @@ class AgentTimeout(BaseException):
 
 
 @contextlib.contextmanager
-def deadline(seconds, max_lines=3_000_000, prefix=AGENT_PREFIX):
+def deadline(seconds, max_lines=3_000_000, prefix=AGENT_PREFIX, cancelled=None):
     """Interrupt infinite loops in agent code. Trace only agent frames (almost no overhead elsewhere),
     including functions defined in previous steps (<agente-1> called from <agente-2>) and agent
     FeaturePython.execute() during recompute. Count executed lines AND time: a slow OCC operation
@@ -192,6 +194,9 @@ def deadline(seconds, max_lines=3_000_000, prefix=AGENT_PREFIX):
     def local(frame, event, arg):
         if event == "line":
             count[0] += 1
+            if cancelled is not None and cancelled.is_set():
+                state['fired'] = True
+                raise AgentTimeout('tool call cancelled')
             if count[0] > max_lines or (count[0] % 1000 == 0 and time.monotonic() > end):
                 state["fired"] = True
                 raise AgentTimeout(f"code exceeded the limit ({count[0]} lines; infinite loop?)")
@@ -282,6 +287,7 @@ class FreeCADTools:
     def __init__(self, timeout=CODE_TIMEOUT, max_lines=MAX_LINES):
         self.timeout = timeout
         self.max_lines = max_lines
+        self.cancel_event = None
         self.reset()
 
     def _fixed_ns(self):
@@ -499,8 +505,10 @@ class FreeCADTools:
         try:
             compiled = compile(code, fname, "exec")
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
-                    deadline(self.timeout, self.max_lines) as dl:
+                    deadline(self.timeout, self.max_lines, cancelled=self.cancel_event) as dl:
                 exec(compiled, self.ns)
+                if self.cancel_event is not None and self.cancel_event.is_set():
+                    raise AgentTimeout('tool call cancelled')
             if dl["fired"]:                       # Code swallowed the TimeoutError with a bare except.
                 error = "TimeoutError: code exceeded the limit (infinite loop?) and an except swallowed the limit"
         except SyntaxError as e:
@@ -513,8 +521,10 @@ class FreeCADTools:
             # The code ran, but the step is valid only if recompute broke nothing new; otherwise roll back.
             # Otherwise the model repeats the code and accumulates Cylinder001, Cylinder002... with errors.
             try:
-                with deadline(self.timeout, self.max_lines):   # Agent FeaturePython.execute().
+                with deadline(self.timeout, self.max_lines, cancelled=self.cancel_event):
                     doc.recompute()
+                    if self.cancel_event is not None and self.cancel_event.is_set():
+                        raise AgentTimeout('tool call cancelled')
                 broken = [o for o in doc.Objects if o.Name not in broken_before and object_error(o)]
             except (Exception, AgentTimeout) as e:
                 broken, error = [], f"recompute failed: {_err_text(e)}"
@@ -697,7 +707,7 @@ class FreeCADTools:
             return self.object_detail(doc, objeto)
         lines = [f"Document: {doc.Name}" + (f" ({doc.FileName})" if doc.FileName else " (unsaved)")]
         params = self.params_text(doc)
-        lines.append(params or "No Parametros spreadsheet.")
+        lines.append(params or "No parameters spreadsheet.")
         objs = [o for o in doc.Objects if not o.TypeId.startswith(("App::Origin", "App::Line", "App::Plane"))]
         lines.append(f"Objects ({len(objs)}):")
         for o in objs[:30]:
@@ -1022,6 +1032,8 @@ class FreeCADTools:
             self.ns["doc"] = doc
             ref = self.param(nome, valor, descricao)
             doc.recompute()
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                raise ValueError('tool call cancelled')
             broken = [o for o in doc.Objects if o.Name not in broken_before and object_error(o)]
             if broken:                        # E.g. a hole larger than the plate: do not apply.
                 raise ValueError("this value breaks the part: " + "; ".join(

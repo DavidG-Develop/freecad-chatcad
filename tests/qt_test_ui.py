@@ -1,5 +1,6 @@
 # Modified 2026-11-30: diagnostics and managed-process checks; English-first translation; original project by Vittuu.
 # Modified 2026-11-30: Codex native/Docker settings visibility and values.
+# Modified 2026-12-01: use English spreadsheet display text in UI scenarios.
 """Offscreen Chat CAD UI tests (theme, icons, Markdown, steps and the full panel).
 Do not launch FreeCAD or contact Ollama/CLIs: FreeCADGui is fake; connection checking,
 prewarming and sending use fake implementations. The FreeCAD user folder is always
@@ -239,8 +240,8 @@ def test_set_prop():
 
 def test_describe_tool():
     ic, title, tip, hint, detail = W.describe_tool("mcp__freecad__execute_code",
-                                                   {"code": "# Create the Parametros spreadsheet.\nimport FreeCAD"})
-    check("describe_comment_title", title == "Create the Parametros spreadsheet" and ic == "code", title)
+                                                   {"code": "# Create the Parameters spreadsheet.\nimport FreeCAD"})
+    check("describe_comment_title", title == "Create the Parameters spreadsheet" and ic == "code", title)
     check("describe_detail_code", "import FreeCAD" in detail)
     _ic, title, _t, hint, detail = W.describe_tool("mcp__freecad__get_object", {"obj_name": "Caixa"})
     check("describe_hint", hint == "Caixa" and '"obj_name"' in detail, hint)
@@ -325,7 +326,7 @@ def test_fit_widgets():
     host.setStyleSheet(TH.load_qss())
     host.setFont(TH.ui_font(13))
     lay = QtWidgets.QVBoxLayout(host)
-    code = W.text_view("# Create the Parametros spreadsheet with width, height, thickness and clearance\nx=1", 10)
+    code = W.text_view("# Create the Parameters spreadsheet with width, height, thickness and clearance\nx=1", 10)
     lay.addWidget(code)
     prompt = W.Prompt()
     lay.addWidget(prompt)
@@ -668,7 +669,7 @@ def test_conversation(dock, panel):
     r = panel.runner
     r.turnBreak.emit()
     r.textDelta.emit("I will create the box with **parameters**.")
-    r.toolStarted.emit("t1", "mcp__freecad__execute_code", {"code": "# Create the Parametros spreadsheet\nimport FreeCAD"})
+    r.toolStarted.emit("t1", "mcp__freecad__execute_code", {"code": "# Create the Parameters spreadsheet\nimport FreeCAD"})
     r.toolStarted.emit("hid", "ToolSearch", {})
     r.toolFinished.emit("t1", False, [], "Spreadsheet created")
     r.toolStarted.emit("t2", "mcp__freecad__execute_code", {"code": "# Make the box and lid\nbox = 1"})
@@ -681,7 +682,7 @@ def test_conversation(dock, panel):
     check("hidden_tool_skipped", "hid" not in groups[-1].rows)
     check("thumb_added", panel._thumb is not None and not panel._thumb.pix.isNull())
     r.turnBreak.emit()
-    r.textDelta.emit("## Done\n\nI created the box. Adjust `width` in the **Parametros** spreadsheet:\n\n"
+    r.textDelta.emit("## Done\n\nI created the box. Adjust `width` in the **Parameters** spreadsheet:\n\n"
                      "| Parameter | Value |\n|---|---|\n| width | 60 mm |\n| height | 20 mm |\n")
     pump(120)
     st["busy"] = False
@@ -1268,7 +1269,7 @@ def take_shots(dock, panel):
     r = panel.runner
     r.toolStarted.emit("l1", "thinking", {})
     r.toolFinished.emit("l1", False, [], "")
-    r.toolStarted.emit("c1", "run_python", {"code": "# Create the Parametros spreadsheet\nsheet = doc.addObject("
+    r.toolStarted.emit("c1", "run_python", {"code": "# Create the Parameters spreadsheet\nsheet = doc.addObject("
                                                    "'Spreadsheet::Sheet', 'Parametros')\nsheet.set('B1', '60')"})
     r.toolFinished.emit("c1", False, [], "Spreadsheet created with 4 parameters.")
     r.toolStarted.emit("c2", "run_python", {"code": "# Make the hollow box with 2 mm walls\nbox = 1"})

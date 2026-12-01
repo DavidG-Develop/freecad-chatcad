@@ -1,5 +1,6 @@
 # Modified 2026-11-30: shared platform execution and diagnostics entry point; English-first translation and compatibility updates; original project by Vittuu.
 # Modified 2026-11-30: Codex execution settings and container login guidance.
+# Modified 2026-12-01: allow selecting Codex before native installation to configure Docker.
 """Chat CAD side panel (docked on the left in FreeCAD).
 
 Visual components live in chatcad_widgets, colors in chatcad_theme (tokens) + chatcad.qss,
@@ -429,8 +430,13 @@ class ChatPanel(QtWidgets.QWidget):
         menu_section(m, "In the cloud · account required")
         for p in (p for p in PROVIDERS if not _is_local(p)):
             ok = self._exe(p) is not None
+            # Docker setup must be reachable before native Codex discovery succeeds.
+            setup = p.key == 'codex' and not ok
+            hint = 'setup required' if setup else ('' if ok else 'not installed')
+            tip = ('Select Codex, then open Settings → System diagnostics to choose Native or Docker.'
+                   if setup else '')
             for label, value in self._model_options(p, cached=True):
-                add(p, value, f"{p.name} · {label}", "cloud", "" if ok else "not installed", ok)
+                add(p, value, f"{p.name} · {label}", "cloud", hint, ok or setup, tip)
         m.addSeparator()
         m.addAction(I.icon("refresh", T["text2"], 14, hover=T["text"]),
                     "Refresh model list").triggered.connect(self._refresh_local_models)

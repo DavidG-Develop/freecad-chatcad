@@ -1,4 +1,5 @@
 # Created 2026-11-30: execution environment contracts. Original Chat CAD by Vittuu; LGPL-2.1.
+# Modified 2026-11-30: bundled Python adapter dependency and configuration contracts.
 """Mock Docker/Flatpak; real helper tests run only disposable Linux processes, not containers."""
 import dataclasses
 import json
@@ -71,15 +72,17 @@ class ExecutionTests(ExecutionFixture, unittest.TestCase):
         with patch.object(self.svc, 'discover', side_effect=AssertionError('Native Codex must not be discovered')):
             self.assertEqual(self.env.candidate().scope, 'docker')
             cmd = self.env.command(self.env.candidate(), ['exec', '--json', '-'], invocation=inv)
-            mcp, args = self.svc.mcp_command('codex')
+            mcp, args = self.env.bundled_mcp('/workspace/private-bridge.json')
         self.assertEqual(cmd.argv[:5], ['/usr/bin/docker', 'exec', '-i', '--workdir', '/workspace'])
         self.assertIn('a' * 64, cmd.argv)
         self.assertEqual(cmd.argv[-4:], ['codex', 'exec', '--json', '-'])
         self.assertNotIn('-t', cmd.argv)
         self.assertNotIn('/home/somewhere/part.FCStd', cmd.argv)
         self.assertIs(cmd.lifecycle, inv)
-        self.assertEqual(mcp, 'uvx')
-        self.assertEqual(args[-2:], ['--host', '127.0.0.1'])
+        self.assertEqual(mcp, 'python3')
+        self.assertEqual(args[0], '-c')
+        self.assertEqual(args[-1], '/workspace/private-bridge.json')
+        self.assertNotIn('freecad-mcp', args)
         self.assertNotIn('--freecadcmd', args)
 
     def test_flatpak_docker_uses_host_bridge_and_consent(self):
@@ -144,24 +147,38 @@ class ExecutionTests(ExecutionFixture, unittest.TestCase):
             report = self.env.connection_test()
         checks = report['checks']
         self.assertTrue(checks['codex']['ok'])
-        self.assertTrue(checks['uvx']['ok'])
+        self.assertTrue(checks['python']['ok'])
         self.assertFalse(checks['authentication']['ok'])
         self.assertFalse(checks['shared_workspace']['ok'])
         self.assertIn(['codex', 'login', 'status'], calls)
-        self.assertIn(['uvx', '--version'], calls)
-        self.assertTrue(any(E._RPC in call for call in calls))
+        self.assertIn(['python3', '--version'], calls)
+        self.assertNotIn('xmlrpc', checks)
+        self.assertFalse(checks['bundled_mcp']['ok'])
 
-    def test_missing_uvx_and_mcp_are_reported_separately(self):
+    def test_missing_python_and_builtin_bridge_are_reported_separately(self):
         with patch.object(self.env, 'inspect_container', return_value=self.inspected()), \
                 patch.object(self.env, 'run_docker', return_value=P.Result(0, stdout='Docker')), \
-                patch.object(self.env, 'raw_exec', return_value=P.Result(0, stdout='Python')), \
+                patch.object(self.env, 'raw_exec', return_value=P.Result(0, stdout='Python 3.12')), \
                 patch.object(self.env, 'check_workspace', return_value='shared'), \
-                patch.object(self.env, 'exec_owned', side_effect=lambda args, *_: P.Result(127, stderr='uvx missing')
-                             if args[0] == 'uvx' else P.Result(0, stdout='logged in')):
+                patch.object(self.env, 'exec_owned', side_effect=lambda args, *_: P.Result(127, stderr='python missing')
+                             if args[0] == 'python3' else P.Result(0, stdout='logged in')):
             report = self.env.connection_test()
         self.assertTrue(report['checks']['authentication']['ok'])
-        self.assertFalse(report['checks']['uvx']['ok'])
-        self.assertFalse(report['checks']['mcp_dependencies']['ok'])
+        self.assertFalse(report['checks']['python']['ok'])
+        self.assertFalse(report['checks']['bundled_mcp']['ok'])
+        self.assertNotIn('uvx', report['checks'])
+
+    def test_old_python_is_not_cached_as_a_valid_dependency(self):
+        def version(argv, *_):
+            return P.Result(0, stdout='Python 3.8.10' if argv[0] == 'python3' else 'codex 1.0')
+        with patch.object(self.env, 'inspect_container', return_value=self.inspected()), \
+                patch.object(self.env, 'check_workspace'), \
+                patch.object(self.env, 'exec_owned', side_effect=version) as run:
+            for _ in range(2):
+                with self.assertRaisesRegex(P.PlatformError, 'Python 3.9'):
+                    self.env.prepare()
+                self.assertNotIn('python', self.env.versions)
+        self.assertEqual(sum(call.args[0][0] == 'python3' for call in run.call_args_list), 2)
 
     def test_path_translation_rejects_traversal_and_symlink_escape(self):
         path = self.shared / 'folder ü' / 'image, 2.png'
@@ -260,18 +277,19 @@ class ExecutionTests(ExecutionFixture, unittest.TestCase):
         self.assertEqual(P.load_preferences(fc)['codex_execution'], self.cfg)
         self.assertNotIn('config.toml', group.values)
 
-    def test_bridge_is_xmlrpc_and_custom_port_is_reported(self):
+    def test_bundled_bridge_does_not_use_external_xmlrpc_port(self):
         self.svc.rpc_port = 9999
         with patch.object(self.env, 'run_docker', return_value=P.Result(0, stdout='Docker')), \
                 patch.object(self.env, 'inspect_container', return_value=self.inspected()), \
-                patch.object(self.env, 'raw_exec', return_value=P.Result(0, stdout='Python')), \
+                patch.object(self.env, 'raw_exec', return_value=P.Result(0, stdout='Python 3.12')), \
                 patch.object(self.env, 'check_workspace', return_value='shared'), \
-                patch.object(self.env, 'exec_owned', return_value=P.Result(0, stdout='ready')) as run:
+                patch.object(self.env, 'exec_owned', return_value=P.Result(0, stdout='logged in')), \
+                patch.object(self.env, 'probe_bundled', return_value='Bundled bridge connected') as probe:
             report = self.env.connection_test()
-        self.assertFalse(report['checks']['mcp_rpc_port']['ok'])
-        self.assertTrue(any(call.args[0][-1] == '9999' for call in run.call_args_list))
-        self.assertNotIn('--port', self.env.mcp_command()[1])
-        self.assertIn('xmlrpc.client', E._RPC)
+        self.assertTrue(report['checks']['bundled_mcp']['ok'])
+        self.assertTrue(probe.called)
+        self.assertNotIn('xmlrpc', report['checks'])
+        self.assertNotIn('--port', self.env.bundled_mcp('/workspace/private.json')[1])
 
     def test_sandbox_error_explained_without_disabling_read_only_mode(self):
         text = self.env.explain_error('bwrap: unshare failed: Operation not permitted')

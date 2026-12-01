@@ -1,5 +1,6 @@
 # Created 2026-11-30: cross-platform runtime support. Original Chat CAD by Vittuu; LGPL-2.1.
 # Modified 2026-11-30: execution environments and invocation lifecycle hooks.
+# Modified 2026-11-30: adapter Python discovery and bundled Codex bridge diagnostics.
 """Platform, paths, executable discovery and owned processes, without Qt dependencies.
 
 Blocking methods belong in workers. Discovery is separate from validation so menus never
@@ -29,7 +30,7 @@ PREFS = "User parameter:Plugins/ChatCAD/Platform"
 TOOLS = {"claude": ("claude",), "codex": ("codex",), "agy": ("agy",),
          "gemini": ("gemini",), "uv": ("uv",), "uvx": ("uvx",),
          "ollama": ("ollama",), "node": ("node",), "freecadcmd": ("FreeCADCmd", "freecadcmd"),
-         "docker": ("docker",)}
+         "docker": ("docker",), "python": ("python3", "python")}
 NPM_ENTRIES = {"codex": "@openai/codex/bin/codex.js",
                "claude": "@anthropic-ai/claude-code/cli.js",
                "gemini": "@google/gemini-cli/dist/index.js"}
@@ -544,6 +545,7 @@ class RuntimeService:
         self.env = dict(os.environ if env is None else env)
         self._resolved, self.versions, self.errors = {}, {}, {}
         self._environments = {}
+        self.bridge_broker = None  # Attached by the GUI dispatcher, never created on a worker.
         rpc_module = sys.modules.get('rpc_server.rpc_server')
         listener = getattr(rpc_module, 'rpc_server_instance', None)
         address = getattr(listener, 'server_address', ('127.0.0.1', 9875))
@@ -677,8 +679,9 @@ class RuntimeService:
         directories = search_directories(self.info, env)
         candidates = []
         names = (override,) if override else TOOLS[tool]
-        if tool == "freecadcmd" and not override and str(self.info.freecad_home) != ".":
-            directories = [str(self.info.freecad_home / "bin"), str(self.info.freecad_home / "Contents/MacOS"), *directories]
+        if tool in ("freecadcmd", "python") and not override and str(self.info.freecad_home) != ".":
+            directories = [str(self.info.freecad_home / "bin"), str(self.info.freecad_home / "Contents/MacOS"),
+                           str(self.info.freecad_home / 'Contents/Resources/bin'), *directories]
         for name in names:
             if override and ("/" in name or "\\" in name):
                 candidates.append(Path(expand_path(name, env)))
@@ -852,6 +855,8 @@ class RuntimeService:
             pass
 
     def mcp_command(self, provider_tool="claude"):
+        if provider_tool == 'codex':
+            raise PlatformError('Codex uses a per-turn bundled MCP bridge. Start the request from the Chat CAD panel.')
         execution = self.execution(provider_tool)
         if execution.kind != 'native':
             return execution.mcp_command()
@@ -1038,6 +1043,9 @@ class RuntimeService:
         report["catalog_issues"] = {k: v for k, v in self.errors.items() if k.endswith("_models")}
         report['execution_issues'] = {k: v for k, v in self.errors.items() if k.startswith('docker_')}
         report["mcp"] = "Not tested. Use Test MCP connectivity (loopback XML-RPC ping)."
+        report['codex_bridge'] = {'status': 'ready' if self.bridge_broker and not self.bridge_broker.closed else 'not initialized',
+                                 'transport': 'bundled stdio MCP / authenticated private loopback',
+                                 'requires_external_mcp_addon': False, 'requires_uvx': False}
         if self.info.sandbox == "snap" and self.info.confinement not in ("classic", "devmode"):
             report["permission_issue"] = "Strict/unknown Snap confinement: host CLI execution is not supported. Try local HTTP AI; network access still depends on Snap interfaces."
         return self.redact(report)

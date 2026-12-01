@@ -1,4 +1,5 @@
 # Modified 2026-11-30: settings tooltip; English-first translation; original project by Vittuu.
+# Modified 2026-12-01: English Parameters spreadsheet tooltip.
 """Chat CAD UI components (title bar, banner, start screen, composer,
     tool steps, Markdown answers and thumbnails). Themes come from chatcad_theme /
     chatcad.qss; icons come from chatcad_icons."""
@@ -1418,7 +1419,7 @@ class TurnFooter(QtWidgets.QWidget):
         h.addWidget(lab, 1)
         self.buttons = []
         for name, tip, slot in (("copy", "Copy response", on_copy),
-                                ("table", "Open the Parametros spreadsheet", on_params),
+                                ("table", "Open the Parameters spreadsheet", on_params),
                                 ("restore", "Undo: restore the backup from before this request", on_restore)):
             if slot:
                 b = tool_btn("ccMiniBtn", name, tip, 14)

@@ -1,4 +1,5 @@
 # Created 2026-11-30: Codex execution settings. Original Chat CAD by Vittuu; LGPL-2.1.
+# Modified 2026-11-30: container Python setting for the bundled MCP adapter.
 """Small settings group; process work remains in the diagnostics worker."""
 try:
     from PySide import QtCore, QtWidgets
@@ -23,6 +24,11 @@ class CodexExecutionWidget(QtWidgets.QGroupBox):
         self.environment.setCurrentIndex(max(0, self.environment.findData(cfg['environment'])))
         form.addRow('Execution environment', self.environment)
         layout.addLayout(form)
+        note = QtWidgets.QLabel('Codex uses Chat CAD\'s built-in CAD tools. No separate MCP addon or uvx is required. '
+            'Backup and autosave follow the Safety options on the Local AI tab.')
+        note.setWordWrap(True)
+        note.setObjectName('ccHint')
+        layout.addWidget(note)
         self.docker = QtWidgets.QWidget()
         fields = QtWidgets.QFormLayout(self.docker)
         self.container = TH.SettingsCombo()
@@ -37,12 +43,14 @@ class CodexExecutionWidget(QtWidgets.QGroupBox):
         row.addWidget(self.refresh)
         fields.addRow('Container name', row)
         self.paths = {}
+        self._legacy_uvx = cfg['uvx']  # Preserve existing settings while removing the dependency.
         for key, label in (('workspace', 'Container workspace'), ('shared_workspace', 'Host shared workspace'),
-                           ('codex', 'Codex executable in container'), ('uvx', 'UVX executable in container')):
+                           ('codex', 'Codex executable in container'), ('python', 'Python executable in container')):
             widget = self.paths[key] = QtWidgets.QLineEdit(cfg[key])
             fields.addRow(label, widget)
         hint = QtWidgets.QLabel('Use an existing Linux container with host networking and a dedicated read/write '
-            'workspace mount. Codex credentials, configuration and sessions stay in the container. '
+            'workspace mount. Chat CAD provides its own CAD bridge; no separate MCP addon or uvx is needed. '
+            'Codex credentials, configuration and sessions stay in the container. '
             'Docker access can grant host administrator privileges. Containers and permissions are never changed automatically.')
         hint.setWordWrap(True)
         hint.setObjectName('ccHint')
@@ -60,7 +68,7 @@ class CodexExecutionWidget(QtWidgets.QGroupBox):
         self.docker.setVisible(self.environment.currentData() == 'docker')
 
     def values(self):
-        return dict(environment=self.environment.currentData(), container=self.container.currentText().strip(),
+        return dict(environment=self.environment.currentData(), container=self.container.currentText().strip(), uvx=self._legacy_uvx,
                     **{key: field.text().strip() for key, field in self.paths.items()})
 
     def set_containers(self, names):

@@ -1,5 +1,6 @@
 # Created 2026-11-30: mocked Qt lifecycle tests. Original Chat CAD by Vittuu; LGPL-2.1.
 # Modified 2026-11-30: execution preparation failure and simulated Docker runner workflows.
+# Modified 2026-11-30: exercise bundled GUI bridge lifecycle with simulated Docker requests.
 """Test the real adapter with a small queued-signal stand-in, not a Qt/FreeCAD runtime test."""
 import importlib.util
 from pathlib import Path
@@ -215,6 +216,8 @@ class AdapterTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux helper simulation; not actual Docker/Qt')
     def test_docker_runner_streams_tools_images_plan_and_resumes_same_provider(self):
         import json
+        from test_bridge import FakeTools, MemoryServer, load_gui
+        from chatcad_bridge import Broker
         root = Path(self.temp.name)
         shared = root / 'shared ü, files'
         shared.mkdir()
@@ -246,6 +249,14 @@ class AdapterTests(unittest.TestCase):
                 rest[5] = json.dumps([(name, mapped(source)) for name, source in json.loads(rest[5])])
             return self.svc.command(P.Executable(sys.executable), rest, cwd=cwd)
         backend = self.backend()
+        gui = load_gui(self.core)
+        manager = gui.BridgeManager(tools_factory=FakeTools, active_document=lambda: 'Doc',
+                                   broker_factory=lambda wake: Broker(wake, server_factory=MemoryServer))
+        self.addCleanup(manager.shutdown)
+        def ensure(service):
+            service.bridge_broker = manager.broker
+            return manager
+        freecad = types.SimpleNamespace(ParamGet=lambda _: types.SimpleNamespace(GetBool=lambda _key, default: default))
         runner = backend.ClaudeRunner()
         runner.set_provider(backend.CodexProvider())
         events, tools, text = [], [], []
@@ -254,7 +265,8 @@ class AdapterTests(unittest.TestCase):
         runner.textDelta.connect(text.append)
         image = root / 'outside, screenshot ü.png'
         image.write_bytes(b'image')
-        with patch.object(env, 'prepare', return_value=env.candidate()), patch.object(env, 'docker_command', side_effect=transport):
+        with patch.object(env, 'prepare', return_value=env.candidate()), patch.object(env, 'docker_command', side_effect=transport), \
+                patch.dict(sys.modules, {'chatcad_bridge_gui': types.SimpleNamespace(ensure=ensure), 'FreeCAD': freecad}):
             runner.send('make a box', model='chosen-model', plan=True, cwd='/outside/document', images=[str(image)])
             self.assertTrue(self.pump(lambda: len(events) == 1, timeout=10))
             self.assertEqual(runner.session_id, 'thread-1')
@@ -268,6 +280,8 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(tools)
         self.assertEqual(text, ['Done', 'Done'])
         self.assertFalse(any((shared / '.chatcad').iterdir()))
+        self.assertFalse(manager.turns)
+        self.assertFalse(manager.broker.leases)
 
 
 if __name__ == "__main__":

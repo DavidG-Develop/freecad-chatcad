@@ -1,5 +1,7 @@
 # Modified 2026-11-30: centralized platform/process/MCP support; English-first translation and compatibility updates; original project by Vittuu.
 # Modified 2026-11-30: Codex execution environments, invocation resources and asynchronous container catalogs.
+# Modified 2026-11-30: per-turn bundled Codex MCP bridge and built-in tool instructions.
+# Modified 2026-12-01: use English spreadsheet labels in generated models and explanations.
 """Run CLI agents (Claude Code, Codex, Antigravity) headlessly and translate their
 events into shared Qt signals for the panel."""
 
@@ -35,10 +37,13 @@ Document: work ONLY on the active document (App.ActiveDocument, the "Active docu
   If the document has no file yet, leave it unsaved and tell the user they can save it whenever they like.
 
 Modeling rules:
-- ALWAYS model parametrically. Put every important dimension in a spreadsheet named "Parametros"
-  (columns Parameter / Value / Description, with aliases in column B) and use expressions
-  (setExpression) referencing Parametros.<alias>. Use English parameter names without accents.
+- ALWAYS model parametrically. Put every important dimension in a spreadsheet labeled "Parameters"
+  (columns Parameter / Value / Description, with aliases in column B). When creating it, use
+  internal Name "Parametros" and set Label to "Parameters". Use expressions (setExpression)
+  referencing Parametros.<alias>. Use English parameter names without accents.
   Preserve existing spreadsheet names and aliases when editing a document.
+- Use English labels for new objects and English descriptions. In user-facing explanations and
+  step comments, call the spreadsheet "Parameters"; reserve its internal name for Python and expressions.
 - Before modifying a saved document, save a backup copy alongside it:
   <name>.antes-<action>.FCStd (use shutil.copy on the saved file).
 - After each change: recompute, check for objects with errors, verify that the final shape
@@ -53,13 +58,21 @@ Modeling rules:
 - If a message includes "Selection context", it describes what the user clicked in FreeCAD: apply the
   action exactly there.
 - Start EVERY execute_code with a short English comment describing what the step does
-  (e.g. "# Create the Parametros spreadsheet"). The panel uses that line as the step title.
+  (e.g. "# Create the Parameters spreadsheet"). The panel uses that line as the step title.
 
 When finished, briefly explain what changed and which parameter the user can adjust.
 """
 
 PLAN_NOTE = ("[Plan mode] Do not modify the part or document. Read only what you need, "
              "explain and propose the steps; wait for the user to ask you to execute them.\n\n")
+
+CODEX_BRIDGE_NOTE = ("\nChat CAD provides this freecad MCP server itself. No other FreeCAD MCP addon is needed. "
+    "execute_code/run_python execute in the active turn document with doc, App, Gui, Part, Vector, "
+    "Placement, Rotation, math and the param/liga/arestas/arredonda helpers available. Variables persist "
+    "between calls in this conversation. get_document/get_objects/get_document_info inspect that document; "
+    "get_view/view_screenshot return PNG images. set_parameter edits spreadsheet parameters. "
+    "Execute calls sequentially. Transactions, backups, recompute and validation are handled by Chat CAD; "
+    "do not duplicate backups or saveAs. Plan mode disables Python execution and document mutation at the server.\n")
 
 
 def find_uvx():
@@ -366,9 +379,9 @@ class CodexProvider(Provider):
     def login_cmd(self):
         return [self.exe(), "login"]
 
-    def build(self, prompt, model, plan, session, first_turn, cwd, images=()):
+    def build(self, prompt, model, plan, session, first_turn, cwd, images=(), mcp=None):
         execution = Platform.service().execution(self.key)
-        cmd, mcp_args = mcp_server_cmd(self.key)
+        cmd, mcp_args = mcp if mcp is not None else mcp_server_cmd(self.key)
         args = ["exec"]
         if session:
             args += ["resume"]
@@ -385,7 +398,7 @@ class CodexProvider(Provider):
                  "-c", "mcp_servers.freecad.startup_timeout_sec=60",
                  "-c", "mcp_servers.freecad.tool_timeout_sec=300",
                  "-c", 'mcp_servers.freecad.default_tools_approval_mode="approve"',
-                 "-c", "developer_instructions=" + json.dumps(SYSTEM_PROMPT),
+                 "-c", "developer_instructions=" + json.dumps(SYSTEM_PROMPT + CODEX_BRIDGE_NOTE),
                  # Read-only sandbox on EVERY turn: "exec resume" does not accept -s; without this,
                  # the second turn onward would use the config (a "trusted" folder means workspace-write).
                  "-c", 'sandbox_mode="read-only"']
@@ -617,6 +630,13 @@ class AuthCheck(QtCore.QObject):
         gen = self._gen
         self.prov = prov
         self._drop_proc()                        # One process at a time; the previous one can no longer emit results.
+        if prov.key == 'codex':
+            try:
+                from chatcad_bridge_gui import ensure
+                ensure(Platform.service())
+            except Exception as exc:
+                self.finished.emit(False, 'Could not initialize the built-in Chat CAD bridge: ' + str(exc))
+                return
         if getattr(prov, "in_process", False):   # Local AI: check the server and list models.
             from chatcad_local import Catalog
             if self._catalog is None or self._catalog.prov is not prov:
@@ -716,6 +736,10 @@ class ClaudeRunner(QtCore.QObject):
         self.last_step = None
         self.tools_seen = set()
         self._agent = None
+        self._cad_context = None
+        self._cad_lease = None
+        self._turn_error = False
+        self.destroyed.connect(lambda *_: self._finish_bridge(False))
 
     def _local(self):
         """Local AI agent (created on first use), with the same signals as this runner."""
@@ -766,6 +790,7 @@ class ClaudeRunner(QtCore.QObject):
     def done(self, error, msg):
         if not self._done:
             self._done = True
+            self._turn_error = bool(error)
             if error:
                 msg = Platform.service().execution(self.prov.key).explain_error(msg)
             self.finished.emit({"is_error": error, "result": msg})
@@ -788,8 +813,10 @@ class ClaudeRunner(QtCore.QObject):
         self._detach()
         self.session_id = None
         self.turns = 0
+        self._cad_context = None
 
     def stop(self):
+        self._finish_bridge(False)
         if self._in_process():
             self._local().stop()
         elif self.busy():
@@ -813,6 +840,14 @@ class ClaudeRunner(QtCore.QObject):
         else:
             proc.deleteLater()
 
+    def _finish_bridge(self, save=False):
+        lease, self._cad_lease = self._cad_lease, None
+        if lease:
+            lease.close(save)
+            message = getattr(lease, 'finish_message', '')
+            if message.startswith('Could not'):
+                self.textDelta.emit('\n\n' + message)
+
     def send(self, prompt, model="", plan=False, cwd=None, images=(), use_selection=True):
         if self._in_process():
             # Local AI builds its own context: it needs to know if the user ignored the selection.
@@ -833,11 +868,22 @@ class ClaudeRunner(QtCore.QObject):
         try:
             execution = Platform.service().execution(self.prov.key)
             invocation = execution.new_invocation(cwd, images, self.session_id)
+            extra = {}
+            if self.prov.key == 'codex':
+                from chatcad_bridge_gui import ensure
+                import FreeCAD
+                prefs = FreeCAD.ParamGet('User parameter:Plugins/ChatCAD/Local')
+                manager = ensure(Platform.service())
+                lease = self._cad_lease = manager.begin_turn(prompt, plan, self._cad_context, use_selection,
+                    prefs.GetBool('backup', True), prefs.GetBool('autosave', True))
+                self._cad_context = lease.context
+                extra['mcp'] = invocation.attach_bridge(lease)
             args, env_extra, stdin_text = self.prov.build(
-                prompt, model, plan, self.session_id, not self.session_id, invocation.cwd, invocation.images)
-        except (Platform.PlatformError, OSError) as e:
+                prompt, model, plan, self.session_id, not self.session_id, invocation.cwd, invocation.images, **extra)
+        except (Platform.PlatformError, OSError, RuntimeError) as e:
             if invocation:
                 invocation.close()
+            self._finish_bridge(False)
             self.failed.emit(Platform.service().redact(str(e)))
             return
         self.turns += 1
@@ -845,6 +891,7 @@ class ClaudeRunner(QtCore.QObject):
         self._stderr = b""
         self._raw = []
         self._done = False
+        self._turn_error = False
         self.streamed = False
         self.last_step = None
         self.tools_seen = set()
@@ -871,6 +918,7 @@ class ClaudeRunner(QtCore.QObject):
         otherwise the turn would hang without a response or error."""
         if err != QtCore.QProcess.FailedToStart or proc is not self.proc:
             return
+        self._finish_bridge(False)
         msg = f"Could not start {self.prov.name}: {proc.errorString()}"
         self.turns = max(0, self.turns - 1)
         self._done = True
@@ -910,6 +958,7 @@ class ClaudeRunner(QtCore.QObject):
 
     def _exited(self, code, status):
         self._read()
+        self._finish_bridge(code == 0 and self._done and not self._turn_error)
         try:  # Log the last turn for debugging.
             import FreeCAD
             with open(os.path.join(FreeCAD.getUserAppDataDir(), "chatcad_last.log"), "w",

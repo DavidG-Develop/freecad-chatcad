@@ -2,6 +2,8 @@
 
 Created 2026-11-30. Original Chat CAD by Vittuu; LGPL-2.1, copyright and attribution preserved. Setup and manual runtime procedures are in the [Docker Codex guide](docker-codex.md).
 
+Modified 2026-11-30: historical report for the initial Docker phase. The later [bundled bridge report](bundled-mcp.md) supersedes its Codex uvx/external MCP requirements and test counts. Codex now uses Chat CAD's own tools with Python 3.9+; Claude/Antigravity retain external MCP.
+
 ## Audit and architecture
 
 The repository already had one Codex provider, per-invocation MCP command overrides, stdin prompts, JSON event parsing, in-memory conversation/resumption state, asynchronous Qt process signals and a centralized native/Flatpak process owner. However, discovery/authentication still assumed a native CLI; model discovery read a host cache; image paths and active-document working directories referred to the desktop; and killing a Docker client would not establish ownership of the processes created by Docker Engine.

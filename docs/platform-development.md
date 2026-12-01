@@ -4,6 +4,8 @@ Created 2026-11-30. Original Chat CAD by Vittuu; original LGPL-2.1 license and a
 
 Modified 2026-11-30: this records the earlier platform phase. The later [Docker execution report](docker-development.md) documents current architecture, files, test counts and remaining integration checks.
 
+Modified 2026-11-30: the [bundled bridge report](bundled-mcp.md) is now current for Codex architecture, dependencies and verification. Earlier MCP requirements below describe the original platform phase.
+
 ## Audit and original problems
 
 The audit covered every Python module, metadata, stylesheet, documentation, fixtures and test script, including subprocess/shell calls, provider configuration, environment mutation, paths and existing FreeCAD APIs.

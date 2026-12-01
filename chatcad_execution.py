@@ -1,4 +1,5 @@
 # Created 2026-11-30: native and Docker execution environments. Original Chat CAD by Vittuu; LGPL-2.1.
+# Modified 2026-11-30: bundled Codex MCP adapter, private per-turn descriptors and Python checks.
 """Provider-independent execution boundary. Blocking operations belong in workers."""
 import json
 import os
@@ -10,12 +11,19 @@ import uuid
 import chatcad_platform as P
 
 DEFAULTS = {'environment': 'native', 'container': 'freecad_codex', 'workspace': '/workspace',
-            'shared_workspace': '~/freecad_codex_workspace', 'codex': 'codex', 'uvx': 'uvx'}
+            'shared_workspace': '~/freecad_codex_workspace', 'codex': 'codex', 'uvx': 'uvx', 'python': 'python3'}
 PARAMETERS = {'environment': 'CodexExecution', 'container': 'DockerContainer',
               'workspace': 'DockerWorkspace', 'shared_workspace': 'DockerSharedWorkspace',
-              'codex': 'DockerCodexExecutable', 'uvx': 'DockerUVXExecutable'}
+              'codex': 'DockerCodexExecutable', 'uvx': 'DockerUVXExecutable', 'python': 'DockerPythonExecutable'}
 _SESSIONS = set()
 _SESSION_LOCK = threading.Lock()
+
+
+def require_python(version):
+    match = re.search(r'Python\s+(\d+)\.(\d+)', version)
+    if not match or tuple(map(int, match.groups())) < (3, 9):
+        raise P.PlatformError('The bundled Chat CAD adapter requires Python 3.9 or newer.')
+    return version
 
 
 def settings(service):
@@ -30,11 +38,47 @@ def environment(service, tool):
 
 
 class Invocation:
-    def __init__(self, cwd=None, images=()):
+    def __init__(self, cwd=None, images=(), environment=None):
         self.cwd, self.images = cwd, list(images)
+        self.environment = environment
+        self.bridge_lease = None
+        self.bridge_files = []
+
+    def attach_bridge(self, lease):
+        self.bridge_lease = lease
+        self.environment.service._secrets.append(lease.token)
+        path = self.bridge_file(lease.descriptor())
+        return self.environment.bundled_mcp(path)
+
+    def bridge_file(self, data):
+        folder = self.environment.service.info.data_dir / 'chatcad_bridge'
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = folder / (uuid.uuid4().hex + '.json')
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w', encoding='utf-8') as stream:
+            json.dump(data, stream)
+        self.bridge_files.append(path)
+        self.environment.service._runtime_files.add(str(path))
+        candidate = self.environment.candidate()
+        return self.environment.service.host_path(path) if candidate and candidate.scope == 'host' else str(path)
+
+    def revoke_bridge(self):
+        if self.bridge_lease:
+            self.bridge_lease.revoke()
+
+    def started(self):
+        return
+
+    def terminate(self, force=False):
+        self.revoke_bridge()
 
     def close(self):
-        pass  # Native resources continue to use the existing runtime service ownership.
+        self.revoke_bridge()
+        for path in self.bridge_files:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                continue
+            self.environment.service._runtime_files.discard(str(path))
 
     def bind_session(self, session):
         return True
@@ -52,7 +96,9 @@ class NativeEnvironment:
 
     def prepare(self, program, cancelled=None):
         exe = self.service.resolve_for_execution(self.tool, cancelled) if self.tool in P.TOOLS else P.Executable(program)
-        if self.tool in ('claude', 'codex', 'agy') and exe.scope == 'host':
+        if self.tool == 'codex':
+            self.adapter_python(cancelled)
+        if self.tool in ('claude', 'agy') and exe.scope == 'host':
             uvx = self.service.discover_host('uvx', cancelled)
             if not uvx:
                 raise P.PlatformError(self.service.errors.get('uvx', 'Host uvx unavailable.'))
@@ -60,11 +106,68 @@ class NativeEnvironment:
         return exe
 
     def new_invocation(self, cwd=None, images=(), session=None):
-        return Invocation(cwd, images)
+        return Invocation(cwd, images, self)
 
     def command(self, exe, args, cwd=None, overrides=None, invocation=None, login=False, cancelled=None):
         self.service.verify_host_access(exe, cwd, cancelled)
-        return self.service.login_command(exe, args) if login else self.service.command(exe, args, cwd, overrides)
+        command = self.service.login_command(exe, args) if login else self.service.command(exe, args, cwd, overrides)
+        if invocation and invocation.bridge_lease:
+            command.lifecycle = invocation
+        return command
+
+    def adapter_python(self, cancelled=None, validate=True):
+        candidate = self.candidate()
+        scope = 'host' if candidate and candidate.scope == 'host' else self.service.preferences.get('scopes', {}).get('codex', 'auto')
+        if scope == 'host':
+            if not self.service.info.network_shared:
+                raise P.PlatformError('Host Codex needs shared loopback networking with FreeCAD Flatpak for its bundled bridge.')
+            exe = self.service._resolved.get(('python', 'host'))
+            if not exe and validate:
+                exe = self.service.discover_host('python', cancelled)
+        else:
+            exe = self.service.discover('python', 'local')
+        if not exe:
+            raise P.PlatformError('Python 3.9+ is needed for the bundled Codex adapter. Configure the python executable path; uvx and the separate FreeCAD MCP addon are not needed for Codex.')
+        if validate:
+            require_python(self.service.validate(exe, cancelled))
+        return exe
+
+    def bundled_mcp(self, config_path):
+        python = self.adapter_python(validate=False)
+        source = (Path(__file__).parent / 'chatcad_mcp.py').read_text(encoding='utf-8')
+        return python.path, ['-c', source, str(config_path)]
+
+    def probe_bundled(self, cancelled=None):
+        broker = self.service.bridge_broker
+        if broker is None or broker.closed:
+            raise P.PlatformError('Open Chat CAD inside FreeCAD to initialize its built-in bridge, then test again.')
+        # Resolve the provider first: automatic Flatpak discovery may select host
+        # execution, so its adapter must use host Python rather than sandbox Python.
+        self.prepare(self.tool, cancelled)
+        lease = broker.new_lease(plan=True)
+        invocation = None
+        try:
+            invocation = self.new_invocation()
+            invocation.attach_bridge(lease)
+            path = invocation.bridge_path if isinstance(invocation, DockerInvocation) else str(invocation.bridge_files[-1])
+            source = (Path(__file__).parent / 'chatcad_mcp.py').read_text(encoding='utf-8')
+            if self.kind == 'docker':
+                command = invocation.command([self.config['python'], '-c', source, '--check', path])
+            else:
+                python = self.adapter_python(cancelled)
+                if python.scope == 'host':
+                    path = self.service.host_path(path)
+                self.service.verify_host_access(python, cancelled=cancelled)
+                command = self.service.command(python, ['-c', source, '--check', path])
+                command.lifecycle = invocation
+            result = self.service.run_command(command, timeout=10, cancelled=cancelled)
+            if result.code != 0 or result.error:
+                raise P.PlatformError('Cannot connect to Chat CAD\'s bundled MCP bridge. Check Python, shared workspace visibility and Flatpak host/shared-network permissions.')
+            return 'Chat CAD bundled MCP bridge connected. No CAD tool was executed.'
+        finally:
+            if invocation:
+                invocation.close()
+            lease.close(False)
 
     def image_argument(self, path, normalize):
         path = normalize(path)
@@ -107,28 +210,6 @@ data = json.loads(path.read_text())
 print(json.dumps({'models': [{'slug': m.get('slug'), 'display_name': m.get('display_name')}
     for m in data.get('models', [])[:100] if isinstance(m, dict)]}))
 """
-_RPC = """
-import base64, http.client, os, sys, xmlrpc.client
-class Transport(xmlrpc.client.Transport):
-    def make_connection(self, host):
-        return http.client.HTTPConnection(host, timeout=3)
-token = os.environ.get('FREECAD_MCP_TOKEN', '')
-headers = []
-if token:
-    value = 'Bearer ' + token if token.isascii() else 'Basic ' + base64.b64encode((':'+token).encode()).decode()
-    headers = [('Authorization', value)]
-try:
-    with xmlrpc.client.ServerProxy('http://127.0.0.1:' + sys.argv[1], transport=Transport(headers=headers)) as rpc:
-        if not rpc.ping():
-            raise RuntimeError()
-    print('FreeCAD XML-RPC ping succeeded from inside the container on loopback:' + sys.argv[1])
-except xmlrpc.client.ProtocolError as exc:
-    print('FreeCAD XML-RPC rejected the request (HTTP status %s). Check the container FREECAD_MCP_TOKEN.' % exc.errcode)
-    sys.exit(1)
-except Exception:
-    print('FreeCAD XML-RPC is unavailable from the container. Enable the FreeCAD MCP addon server; check host networking and Flatpak shared networking. Default port: 9875.')
-    sys.exit(1)
-"""
 
 
 class DockerEnvironment(NativeEnvironment):
@@ -154,7 +235,7 @@ class DockerEnvironment(NativeEnvironment):
         path = PurePosixPath(self.config['workspace'])
         if not path.is_absolute() or '..' in path.parts or str(path) in ('/', '/root', '/home', '/tmp'):
             raise P.PlatformError('Choose a dedicated absolute container workspace, for example /workspace.')
-        for name in ('codex', 'uvx'):
+        for name in ('codex', 'python'):
             value = self.config[name]
             if not value or value.startswith('-') or '\x00' in value or '\n' in value or not (
                     PurePosixPath(value).is_absolute() or re.fullmatch(r'[a-zA-Z0-9_.-]+', value)):
@@ -304,7 +385,7 @@ class DockerEnvironment(NativeEnvironment):
         probe.files.append(marker)
         marker.write_text(probe.token, encoding='utf-8')
         try:
-            result = self.raw_exec(['python3', '-c', _WORKSPACE, workspace, self.to_container(marker), probe.token], cancelled)
+            result = self.raw_exec([self.config['python'], '-c', _WORKSPACE, workspace, self.to_container(marker), probe.token], cancelled)
             text = self.require_result(result, 'Shared workspace check')
             if marker.read_text() != probe.token + '-container':
                 raise P.PlatformError('The container workspace is not the configured host shared directory.')
@@ -316,17 +397,18 @@ class DockerEnvironment(NativeEnvironment):
         with self._prepare_lock:
             data = self.inspect_container(cancelled)
             if data['network'] != 'host':
-                raise P.PlatformError('The existing container must use Docker host networking to reach FreeCAD XML-RPC on localhost. Recreate it manually with --network host after reviewing docs/docker-codex.md.')
+                raise P.PlatformError('The existing container must use Docker host networking to reach Chat CAD\'s private bridge on localhost. Recreate it manually with --network host after reviewing docs/docker-codex.md.')
             if self.service.info.sandbox == 'flatpak' and not self.service.info.network_shared:
                 raise P.PlatformError('FreeCAD Flatpak does not report shared networking. Host-network Docker cannot reach its private loopback. Review Flatpak networking permissions manually.')
             self.check_workspace(data, cancelled)
-            if self.service.rpc_port != 9875:
-                raise P.PlatformError('The running FreeCAD XML-RPC listener does not use port 9875. Upstream freecad-mcp currently fixes that RPC port; configure a compatible bridge instead of an HTTP MCP URL.')
-            for tool in ('codex', 'uvx'):
+            for tool in ('codex', 'python'):
                 if tool not in self.versions:
                     result = self.exec_owned([self.config[tool], '--version'], cancelled)
                     try:
-                        self.versions[tool] = self.require_result(result, tool + ' availability check')
+                        version = self.require_result(result, tool + ' availability check')
+                        if tool == 'python':
+                            require_python(version)
+                        self.versions[tool] = version
                     except P.PlatformError as exc:
                         raise P.PlatformError(str(exc) + ' Install ' + tool + ' inside the container; no native installation is required.')
             return self.candidate()
@@ -352,8 +434,9 @@ class DockerEnvironment(NativeEnvironment):
         finally:
             invocation.close()
 
-    def mcp_command(self):
-        return self.config['uvx'], ['--offline', '--python', '>=3.12', 'freecad-mcp', '--host', '127.0.0.1']
+    def bundled_mcp(self, config_path):
+        source = (Path(__file__).parent / 'chatcad_mcp.py').read_text(encoding='utf-8')
+        return self.config['python'], ['-c', source, str(config_path)]
 
     def manual_login(self):
         selected = self.service._host_env or self.service.env
@@ -371,7 +454,7 @@ class DockerEnvironment(NativeEnvironment):
     def refresh_models(self, cancelled=None):
         try:
             self.prepare(cancelled=cancelled)
-            text = self.require_result(self.exec_owned(['python3', '-c', _MODELS], cancelled), 'Container model cache')
+            text = self.require_result(self.exec_owned([self.config['python'], '-c', _MODELS], cancelled), 'Container model cache')
             self._models = json.loads(text)
             self.service.errors.pop('codex_models', None)
         except (P.PlatformError, ValueError) as exc:
@@ -413,28 +496,22 @@ class DockerEnvironment(NativeEnvironment):
         data = {}
         if not check('container', lambda: data.update(self.inspect_container(cancelled)) or 'Container exists and is running.'):
             return report
-        if not check('supervisor', lambda: self.require_result(self.raw_exec(['python3', '--version'], cancelled),
-                     'Container Python 3 supervisor (install python3 inside the container)')):
+        if not check('supervisor', lambda: require_python(self.require_result(self.raw_exec([self.config['python'], '--version'], cancelled),
+                     'Container Python 3 supervisor (install python3 inside the container)'))):
             return report
         check('host_networking', lambda: self.require_host_network(data))
-        for tool in ('codex', 'uvx'):
+        for tool in ('codex', 'python'):
             check(tool, lambda t=tool: self.require_result(self.exec_owned([self.config[t], '--version'], cancelled),
                                                          t + ' inside container (install it there if missing)'))
-        check('mcp_dependencies', lambda: self.require_result(self.exec_owned([self.config['uvx'], '--offline', '--python', '>=3.12',
-                    'freecad-mcp', '--help'], cancelled, 20), 'Offline MCP cache (prepare it manually inside the container)'))
         check('authentication', lambda: self.authentication_check(cancelled))
         check('shared_workspace', lambda: self.check_workspace(data, cancelled))
-        port = self.service.rpc_port
-        check('xmlrpc', lambda: self.require_result(self.exec_owned(['python3', '-c', _RPC, str(port)], cancelled),
-            'FreeCAD XML-RPC connectivity'))
-        if port != 9875:
-            report['checks']['mcp_rpc_port'] = {'ok': False, 'detail': 'The active FreeCAD listener uses port %s, while upstream freecad-mcp currently targets 9875. Configure a compatible bridge; no fictitious MCP HTTP endpoint is used.' % port}
+        check('bundled_mcp', lambda: self.probe_bundled(cancelled))
         report['sandbox'] = 'Read-only Codex sandbox retained. A real request is required to verify sandbox initialization.'
         return self.service.redact(report)
 
     def require_host_network(self, data):
         if data['network'] != 'host' or (self.service.info.sandbox == 'flatpak' and not self.service.info.network_shared):
-            raise P.PlatformError('Use Docker host networking and shared FreeCAD Flatpak networking; do not publish XML-RPC externally.')
+            raise P.PlatformError('Use Docker host networking and shared FreeCAD Flatpak networking for the private Chat CAD bridge.')
         return 'Container and FreeCAD share host loopback networking.'
 
     def explain_error(self, message):
@@ -447,7 +524,7 @@ class DockerEnvironment(NativeEnvironment):
 class DockerInvocation(Invocation):
     """Own only addon-created staging files and one remote process group."""
     def __init__(self, environment, images=(), session=None, probe_timeout=None):
-        super().__init__(environment.working_directory(None))
+        super().__init__(environment.working_directory(None), environment=environment)
         self.environment = environment
         self.token = uuid.uuid4().hex
         self.files, self.assets = [], []
@@ -503,6 +580,14 @@ class DockerInvocation(Invocation):
             self.session_key = session
         return True
 
+    def bridge_file(self, data):
+        path = self.folder / 'bridge.json'
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w', encoding='utf-8') as stream:
+            json.dump(data, stream)
+        self.files.append(path)
+        self.bridge_path = self.environment.to_container(path)
+        return self.bridge_path
+
     def command(self, argv, overrides=None):
         with self.environment._prepare_lock:
             return self._command(argv, overrides)
@@ -521,11 +606,11 @@ class DockerInvocation(Invocation):
         if self.probe_timeout is None:
             os.utime(self.lease, None)
         helper = (Path(__file__).parent / 'chatcad_container.py').read_text(encoding='utf-8')
-        args += [env.container_id, 'python3', '-c', helper, 'run', self.token,
+        args += [env.container_id, env.config['python'], '-c', helper, 'run', self.token,
                  'deadline:' + str(self.probe_timeout) if self.probe_timeout is not None else env.to_container(self.lease),
                  json.dumps(self.assets), *argv]
         # Capture the authorized host bridge for narrowly scoped cleanup after consent revocation.
-        prefix = env.docker_command(['exec', '-i', env.container_id, 'python3', '-c', helper], supervise=False)
+        prefix = env.docker_command(['exec', '-i', env.container_id, env.config['python'], '-c', helper], supervise=False)
         self.cleanup_prefix = prefix
         command = env.docker_command(args)
         command.lifecycle = self
@@ -544,6 +629,7 @@ class DockerInvocation(Invocation):
         threading.Thread(target=heartbeat, daemon=True).start()
 
     def terminate(self, force=False):
+        self.revoke_bridge()
         self._stop.set()
         if self.probe_timeout is None:
             try:
@@ -566,6 +652,7 @@ class DockerInvocation(Invocation):
             if self._closed:
                 return
             self._closed = True
+        self.revoke_bridge()
         self._stop.set()
         for path in self.files:
             try:

@@ -1,5 +1,6 @@
 # Created 2026-11-30: system diagnostics UI. Original Chat CAD by Vittuu; LGPL-2.1.
 # Modified 2026-11-30: Codex execution selection and Docker diagnostics.
+# Modified 2026-11-30: test and describe the bundled Codex bridge.
 """Diagnostics tab for the existing settings dialog, using the existing widget styling."""
 import json
 import threading
@@ -20,6 +21,7 @@ class DiagnosticsWidget(QtWidgets.QWidget):
         super().__init__(parent)
         svc = P.service()
         self.original = svc
+        self.provider_key = 'claude'
         self.preferences = dict(svc.preferences)
         self.paths, self.scopes, self.test_buttons = {}, {}, []
         self._worker = self._service = None
@@ -111,6 +113,7 @@ class DiagnosticsWidget(QtWidgets.QWidget):
                 "scopes": {t: w.currentData() for t, w in self.scopes.items()}}
 
     def set_provider(self, key):
+        self.provider_key = key
         self.execution.setVisible(key == 'codex')
 
     def save(self):
@@ -121,6 +124,12 @@ class DiagnosticsWidget(QtWidgets.QWidget):
         if self._worker:
             return
         svc = self._service = P.RuntimeService(self.original.info, self.values(), self.original.env)
+        if self.provider_key == 'codex':
+            try:
+                from chatcad_bridge_gui import ensure
+                ensure(svc)
+            except Exception as exc:
+                self._report['bridge_issue'] = self.original.redact(str(exc))
         svc.errors.update({key: value for key, value in self.original.errors.items() if key.startswith('docker_')})
         self.output.setPlainText("Testing…")
         for b in (*self.test_buttons, self.refresh, self.mcp):
@@ -134,6 +143,8 @@ class DiagnosticsWidget(QtWidgets.QWidget):
             if kind == 'docker' or (kind == 'tool' and tool in ('codex', 'docker') and execution.kind == 'docker'):
                 return {'docker': execution.connection_test(worker.cancelled)}
             if kind == "mcp":
+                if self.provider_key == 'codex':
+                    return {'mcp': execution.probe_bundled(worker.cancelled)}
                 return {"mcp": svc.test_mcp()}
             return svc.diagnostics(tools=[tool] if tool else None, probe=True)
 
@@ -160,6 +171,8 @@ class DiagnosticsWidget(QtWidgets.QWidget):
 
     def _render(self):
         svc = self._service or self.original
+        if self.provider_key == 'codex' and self._report.get('mcp', '').startswith('Not tested.'):
+            self._report['mcp'] = 'Not tested. Test MCP connectivity checks the Chat CAD built-in bridge; no separate MCP addon is required for Codex.'
         self.output.setPlainText(json.dumps(svc.redact(self._report), ensure_ascii=False, indent=2))
 
     def _copy(self):
