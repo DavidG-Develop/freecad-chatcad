@@ -1,9 +1,11 @@
 /* Modified 2026-11-30: readable settings pages/popups; English-first translation; original project by Vittuu. */
+/* Modified 2026-12-04: blue working-status dot to distinguish it from red disconnection. */
 /* Chat CAD theme. @name tokens are replaced by chatcad_theme.load_qss().
    Applied to QDockWidget "ChatCAD" (title bar + panel + menus + tooltips)
    and again to SketchDialog / ImageViewer (children of the main window).
    4 px grid · type sizes 11/12/13/15/18 px · radii 4/6/8/10.
-   @brand (orange) is for branding and working status; keyboard focus rings use @focus (FreeCAD accent).
+   @brand (orange) is for branding; working status uses @info (blue).
+   Keyboard focus rings use @focus (FreeCAD accent).
    ORDER MATTERS: generic rules first (equal specificity: the last rule wins). */
 
 /* ---------- base --------------------------------------------------------------- */
@@ -38,7 +40,7 @@ QLabel#ccDot {
     border-radius: 3px; background: @text4;
 }
 QLabel#ccDot[state="ok"]   { background: @success; }
-QLabel#ccDot[state="busy"] { background: @brand; }
+QLabel#ccDot[state="busy"] { background: @info; }
 QLabel#ccDot[state="off"]  { background: @danger; }
 QFrame#ccTitleSep { background: @border2; border: none; min-width: 1px; max-width: 1px; min-height: 14px; max-height: 14px; }
 QToolButton#ccIconBtn {
